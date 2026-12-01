@@ -629,6 +629,16 @@ function wireTimelines() {
       onEnd: () => { range.textContent = '已停在本段结尾（切线前）'; },
     });
 
+    // ⚠️ 主播放器一进来就先挂上整段原片（2026-12-01 修）。
+    //   以前 src 只在「点色块」时才赋值，所以页面刚打开时播放器是 0:00 / 0:00 的黑屏，
+    //   客户以为服务器坏了、素材传不上去 —— 其实只是还没点。
+    //   现在进页面就能看到原片第一帧（preload=metadata 只拉元数据，不整片下载）。
+    if (!video.getAttribute('src')) {
+      video.src = src;
+      loaded = true;
+      video.load();
+    }
+
     const markChanged = () => {
       PENDING_CUTS[name] = cuts.slice();
       dirty = true;
@@ -849,13 +859,15 @@ function wireTimelines() {
         cur.textContent = `${blk.dataset.code} · ${st.toFixed(1)}–${en.toFixed(1)}s`;
         tip('只播这一段，进度条拖不出去；到切线自动停');
         const play = () => mainPlayer.playFrom(st - 0.3);
-        if (!loaded) {
-          video.src = src; loaded = true;
-          video.addEventListener('loadedmetadata', play, { once: true });
-          video.load();
+        if (video.readyState >= 1) {
+          play();
         } else {
-          if (video.readyState > 0) play();
-          else video.addEventListener('loadedmetadata', play, { once: true });
+          // 元数据还没到：等 loadedmetadata 再播。
+          // ⚠️ 不能只写 `video.addEventListener('loadedmetadata', play, {once:true})` ——
+          //   事件可能在监听之前就触发过，结果点了没反应（2026-12-01 实测踩过）。
+          const onMeta = () => { video.removeEventListener('loadedmetadata', onMeta); play(); };
+          video.addEventListener('loadedmetadata', onMeta);
+          video.load();
         }
         return;
       }
@@ -901,7 +913,7 @@ async function viewReviewLoad() {
         ${timelineHTML(it, jid)}
         <div class="tl-player">
           <video class="srcvideo" preload="metadata" playsinline></video>
-          <div class="tl-info"><span class="hint">当前：<b class="tl-cur">— 点上方色块开始 —</b></span><span class="hint tl-range"></span></div>
+          <div class="tl-info"><span class="hint">当前：<b class="tl-cur">整段原片（点上方色块播放某一段）</b></span><span class="hint tl-range"></span></div>
         </div>
       </div>
       <div class="cutedit"></div>
