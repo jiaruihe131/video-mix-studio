@@ -138,9 +138,28 @@ h3{font-size:14px;margin:0 0 4px;font-weight:600}
 .rp-time{font:11.5px ui-monospace,Menlo,monospace;color:#cbd5e1;white-space:nowrap;flex:none}
 .seg .cap{background:#fff;padding:6px 10px;font-size:12.5px;display:flex;justify-content:space-between;color:var(--sub)}
 .seg .cap b{color:var(--text)}
-.cutedit{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px 14px}
+.cutedit{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px 14px;align-items:center}
 .cutedit .c{display:flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:6px;padding:2px 4px 2px 8px;font-size:12.5px;background:#fafbfc}
 .cutedit input{width:62px;border:1px solid var(--line2);border-radius:5px;padding:2px 5px;font:inherit;font-size:12.5px}
+.cutedit .x-del{border:0;background:none;color:var(--bad);font-size:13px;cursor:pointer;padding:0 2px;line-height:1;
+  border-radius:4px}
+.cutedit .x-del:hover{background:#fee4e2}
+/* 每条原片右侧的状态角标 */
+.rev-state{font-size:12.5px;display:inline-flex;align-items:center;gap:6px}
+.rev-state.dim{opacity:.75}
+.rev-state.warn .badge.bad{background:#fee4e2;color:var(--bad)}
+/* 「不参与混剪」小勾选 */
+.check.mini{font-size:12px;color:var(--sub);margin-left:auto;display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+.check.mini input{width:14px;height:14px;accent-color:var(--brand)}
+/* 段数一致性表格 */
+.mini-tbl{border-collapse:collapse;font-size:12.5px;margin:6px 0 4px;width:100%;max-width:640px}
+.mini-tbl th,.mini-tbl td{border:1px solid var(--line);padding:5px 9px;text-align:left;background:#fff}
+.mini-tbl th{background:#f3f4f6;font-weight:600;color:var(--sub)}
+.mini-tbl td.bad{color:var(--bad);font-weight:600}
+.mini-tbl td.dim{color:var(--sub)}
+/* 时间条工具条：加刀 / 删刀 */
+.tl-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:9px}
+.tl-bar.adding{cursor:crosshair;box-shadow:0 0 0 2px var(--brand) inset}
 
 /* 原片时间条：段色块 + 切点竖线 + 原片播放器 */
 .tl-wrap{padding:14px 16px 6px;border-bottom:1px solid var(--line)}
@@ -164,6 +183,11 @@ h3{font-size:14px;margin:0 0 4px;font-weight:600}
 .tl-cut i{position:absolute;top:-14px;left:0;right:0;background:#d92d20;color:#fff;font-style:normal;font-size:10px;
   font-weight:700;border-radius:8px;padding:0 4px;min-width:14px;text-align:center;pointer-events:none}
 .tl-cut.drag i{background:#b42318}
+/* 红线上的删除按钮：点 ✕ 删掉这一刀（一直显示，客户一眼就能找到） */
+.tl-cut .tl-x{position:absolute;top:-13px;right:-8px;width:16px;height:16px;border-radius:50%;background:#fff;
+  border:1.5px solid #d92d20;color:#d92d20;font-size:10px;line-height:13px;text-align:center;font-weight:700;
+  cursor:pointer;z-index:6;opacity:.85;transition:opacity .12s}
+.tl-cut:hover .tl-x{opacity:1;background:#d92d20;color:#fff}
 .tl-axis{display:flex;justify-content:space-between;color:var(--sub);font-size:11px;margin-top:6px}
 .tl-player{margin-top:12px;background:#fafbfc;border:1px solid var(--line);border-radius:8px;padding:10px}
 .tl-player .srcvideo{display:block;width:100%;max-height:300px;background:#000;border-radius:6px}
