@@ -165,6 +165,8 @@ h3{font-size:14px;margin:0 0 4px;font-weight:600}
 .tl-wrap{padding:14px 16px 6px;border-bottom:1px solid var(--line)}
 .tl-title{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:9px}
 .tl-title b{font-size:13px}
+/* 时间条上方要给红线上的「序号 + ✕ 删除按钮」留出位置，不然会压到标题文字 */
+.tl-wrap .tl-title{margin-bottom:26px}
 .tl-bar{display:flex;height:38px;border-radius:7px;overflow:visible;position:relative;background:var(--line)}
 .tl-block{position:relative;height:100%;min-width:2px;border:0;border-right:2px solid #fff;cursor:pointer;
   display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;font:600 12px/1.1 inherit;
@@ -184,7 +186,7 @@ h3{font-size:14px;margin:0 0 4px;font-weight:600}
   font-weight:700;border-radius:8px;padding:0 4px;min-width:14px;text-align:center;pointer-events:none}
 .tl-cut.drag i{background:#b42318}
 /* 红线上的删除按钮：点 ✕ 删掉这一刀（一直显示，客户一眼就能找到） */
-.tl-cut .tl-x{position:absolute;top:-13px;right:-8px;width:16px;height:16px;border-radius:50%;background:#fff;
+.tl-cut .tl-x{position:absolute;top:-11px;right:-9px;width:16px;height:16px;border-radius:50%;background:#fff;
   border:1.5px solid #d92d20;color:#d92d20;font-size:10px;line-height:13px;text-align:center;font-weight:700;
   cursor:pointer;z-index:6;opacity:.85;transition:opacity .12s}
 .tl-cut:hover .tl-x{opacity:1;background:#d92d20;color:#fff}
