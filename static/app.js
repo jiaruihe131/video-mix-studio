@@ -337,11 +337,19 @@ async function viewJob(id) {
   }, 1500);
 }
 
+/* 每个阶段能退回到哪一步。两个入口共用，口径一致。 */
+function backStep(j) {
+  if (j.stage === 'done') return { label: '返回上一步，重新混剪', act: 'reuse' };
+  if (j.stage === 'error') return { label: '返回上一步，重新调整', act: 'cancel' };
+  return null;
+}
 function render() {
   if (!JOB) return;
   const j = JOB;
+  const bs = backStep(j);
   const head = `<div class="row" style="margin-bottom:6px">
       <button class="btn sm" id="back">← 返回首页</button>
+      ${bs ? `<button class="btn primary sm" id="back-step">← ${bs.label}</button>` : ''}
       <span class="muted">${j.mode === 'raw' ? '入口一 · 原片切割' : '入口二 · 已打包切片'}</span></div>`;
   let body = '';
   if (j.stage === 'error') body = viewError();
@@ -801,9 +809,12 @@ function viewPacked() {
         <p class="muted" style="margin:0">不用建文件夹，全部文件一起选就行。上传完点「开始体检」。</p></li>
     </ol>
   </div>
-  <div class="card"><h2>② 上传切片</h2>${uploader('切片')}
+  <div class="card"><h2>② 上传切片</h2>
+    ${IS_CLOUD ? `<div class="notice info" style="margin:0 0 12px">还没装工具？${setupLink('点这里下载安装包（约 80 MB）')}，下载后交给 WorkBuddy 装好就能用。</div>` : ''}
+    ${uploader('切片')}
     <div class="row" style="margin-top:16px"><button class="btn primary big" id="do-check" ${j.files.length ? '' : 'disabled'}>开始体检</button>
-      <span class="hint">已上传 ${j.files.length} 个文件</span></div></div>
+      <span class="hint">已上传 ${j.files.length} 个文件</span></div>
+    <div class="need" style="margin-top:8px">👉 需要你操作：文件传完后点「开始体检」，通过才能进入混剪。</div></div>
   ${pc ? packedResult(pc) : ''}`;
 }
 function packedResult(pc) {
@@ -938,6 +949,13 @@ function bind() {
   const on = (id, fn) => { const e = $(id); if (e) e.onclick = guard(fn); };
   on('#retry', async () => { await post(`/api/jobs/${j.id}/cancel`); await loadJob(j.id); render(); });
   on('#cancel', async () => { await post(`/api/jobs/${j.id}/cancel`); await loadJob(j.id); render(); });
+  on('#back-step', async () => {
+    const t = backStep(j);
+    if (!t) return;
+    await post(`/api/jobs/${j.id}/${t.act}`);
+    await loadJob(j.id); render();
+    toast(t.act === 'reuse' ? '已回到选模型这步，片段不用重做' : '已退回，可以重新调整');
+  });
 
   // 上传
   const drop = $('#drop'), file = $('#file');
