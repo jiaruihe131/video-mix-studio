@@ -216,7 +216,7 @@ function viewHome() {
       这个页面只是操作界面，真正的切割、混剪出片都在你自己的电脑上运行，视频不会上传到网上。按下面三步准备一次即可：
       <ol style="margin:10px 0 0;padding-left:20px;line-height:1.9">
         <li><b>把技能包 zip 上传到 WorkBuddy 部署</b>：在本机 WorkBuddy 上传「个护家清混剪方案_video-mix-studio.zip」，让它完成安装部署。<b>没有这一步，后面的切割和混剪都无法进行。</b></li>
-        <li><b>启动本机服务</b>：在本机 WorkBuddy 里说一句「启动混剪工作台」，或运行技能目录里的 <span class="code">webapp/start.sh</span>，保持窗口开着。</li>
+        <li><b>启动本机服务</b>：让本机 WorkBuddy 帮你运行技能目录里的 <span class="code">webapp/start.sh</span>（它装了 zip 就知道这个文件在哪），保持这个服务窗口开着。</li>
         <li><b>用 Chrome / Edge 打开本页</b>：首次会弹框让你填本机地址（默认 <span class="code">http://localhost:8765</span>），填一次以后自动记住。</li>
       </ol>
       <b>切割和混剪都要在 WorkBuddy 里选模型 / 触发：</b>你在网页上传原片、确认切点、选模型后，点对应的处理方式时，页面会提示你到本机 WorkBuddy 说一句「处理混剪任务」（评审类模型说「处理混剪评审信箱」），WorkBuddy 用好本机的额度和算力完成切割 / 混剪，页面会自动刷新结果。
