@@ -33,12 +33,13 @@ function ensureApiBase(force = false) {
   const localHost = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
   if ((API_BASE && !force) || localHost) return true;
   const tip = prompt(
-    (force ? '刚才没连上你电脑上的混剪工具。再填一次地址试试。\n\n' : '第一次使用，需要先连上你自己电脑上的混剪程序。\n\n') +
-    '还没装工具的话：先点「取消」，在网页上点「下载安装包（约 80 MB）」，把下载的文件交给 WorkBuddy 装好。\n\n' +
-    '已经装好的，确认两件事：\n' +
-    '1. WorkBuddy 已经帮你把混剪程序打开\n' +
-    '2. WorkBuddy 还在运行，用的时候别关掉\n\n' +
-    '下面这个地址不用改，直接点「确定」就行。',
+    (force ? '刚才没连上你电脑上的混剪工具。再填一次地址试试。\n\n' : '第一次使用，先点「确定」打开网页。\n\n') +
+    '下面这个地址不用改，直接点确定。\n\n' +
+    '打开网页后按首页三步准备：\n' +
+    '1. 下载安装包，交给 WorkBuddy 装好\n' +
+    '2. 让 WorkBuddy 打开混剪工具，用的时候别关掉\n' +
+    '3. 回到网页上传视频、确认切点、开始混剪\n\n' +
+    '视频不会上传到网上，都在你自己电脑上处理。',
     API_BASE || 'http://localhost:8765');
   if (!tip) return false;
   let v = tip.trim();
@@ -300,9 +301,9 @@ function viewHome() {
       <b>先在自己电脑上把工具装好，这个网页才能用。</b><br>
       这个网页只是个操作窗口，真正干活的软件装在你自己电脑里——<b>视频不会上传到网上，全在你自己电脑上处理</b>。第一次用，按下面三步准备一次就行：
       <ol style="margin:10px 0 0;padding-left:20px;line-height:1.9">
-        <li><b>把安装包交给 WorkBuddy</b>：先${setupLink('点这里下载安装包（约 80 MB）')}，下载下来的文件叫 <b>setup.zip</b>，把它在你电脑的 WorkBuddy 里发给他，让他帮你装好。<b>这一步没做，后面切视频、做混剪都没法用。</b></li>
-        <li><b>让 WorkBuddy 把工具打开</b>：跟他说一声要开始用混剪工具，他会帮你启动。<b>用的时候别把他关掉。</b></li>
         <li><b>用 Chrome 或 Edge 打开这个网页</b>：第一次会弹个小窗口问你一个地址，<b>那个地址不用改，直接点「确定」就行</b>，以后就不用再填了。</li>
+        <li><b>把安装包交给 WorkBuddy</b>：${setupLink('点这里下载安装包（约 80 MB）')}，下载下来的文件叫 <b>setup.zip</b>，把它在你电脑的 WorkBuddy 里发给他，让他帮你装好。<b>这一步没做，后面切视频、做混剪都没法用。</b></li>
+        <li><b>让 WorkBuddy 把工具打开</b>：跟他说一声要开始用混剪工具，他会帮你启动。<b>用的时候别把他关掉。</b>然后回到这个网页上传视频、确认切点、开始混剪。</li>
       </ol>
       <b>切视频、做混剪这些活，都是 WorkBuddy 在你电脑上帮你干。</b>你在网页上传视频、确认切点、选好要怎么剪，然后按页面提示回到 WorkBuddy 说一句话，他就开始干活，做完网页上会自己冒出新结果。
     </div>`;
