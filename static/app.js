@@ -22,18 +22,23 @@ if (API_BASE.endsWith('/')) API_BASE = API_BASE.slice(0, -1);
 const apiUrl = path => API_BASE + path;   // path 一律以 / 开头
 const IS_CLOUD = !!API_BASE && !['localhost', '127.0.0.1', '::1'].includes(location.hostname);  // 页面在 GitHub Pages 等云端
 
+/* 安装包：客户从这里下载，交给 WorkBuddy 安装。文件约 80 MB。 */
+const SETUP_ZIP_URL = 'https://github.com/jiaruihe131/video-mix-studio/releases/download/setup-v1/setup.zip';
+const SETUP_ZIP_NAME = '个护家清混剪方案_video-mix-studio.zip';
+const setupLink = label => `<a href="${SETUP_ZIP_URL}" download="${SETUP_ZIP_NAME}" target="_blank" rel="noopener">${label}</a>`;
+
 /* GitHub Pages 上首次打开时，引导客户填本机后端地址（存 localStorage）。
    本机直接开 localhost 时 API_BASE 为空=同源，不需要这一步。 */
-function ensureApiBase() {
+function ensureApiBase(force = false) {
   const localHost = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
-  if (API_BASE || localHost) return true;
+  if ((API_BASE && !force) || localHost) return true;
   const tip = prompt(
-    '第一次使用，需要先连上你自己电脑上的混剪程序。\n\n' +
+    (force ? '刚才没连上你电脑上的混剪工具。再填一次地址试试。\n\n' : '第一次使用，需要先连上你自己电脑上的混剪程序。\n\n') +
     '先确认两件事：\n' +
-    '1. 已经把技能包交给 WorkBuddy 装好了\n' +
+    '1. 已经把安装包交给 WorkBuddy 装好了\n' +
     '2. WorkBuddy 已经帮你把混剪程序打开，而且还在运行\n\n' +
     '下面这个地址不用改，直接点「确定」就行。',
-    'http://localhost:8765');
+    API_BASE || 'http://localhost:8765');
   if (!tip) return false;
   let v = tip.trim();
   if (!/^https?:\/\//.test(v)) v = 'http://' + v;
@@ -42,9 +47,17 @@ function ensureApiBase() {
   location.reload();
   return false;
 }
+function resetApiBase() {
+  localStorage.removeItem('mix_api');
+  API_BASE = '';
+  ensureApiBase(true);
+}
 
+const CONNECT_TIP = '连不上你电脑上的混剪工具。最常见的原因是 WorkBuddy 被关掉了，或者工具还没启动。';
 const api = async (path, opt = {}) => {
-  const r = await fetch(apiUrl(path), opt);
+  let r;
+  try { r = await fetch(apiUrl(path), opt); }
+  catch (e) { showConnectError(); const err = new Error(CONNECT_TIP); err.net = true; throw err; }
   const t = await r.text();
   let j; try { j = JSON.parse(t); } catch { j = { error: t.slice(0, 200) }; }
   if (!r.ok) throw new Error(j.error || ('请求失败 ' + r.status));
@@ -52,6 +65,34 @@ const api = async (path, opt = {}) => {
 };
 const post = (p, b = {}) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* 连不上本机工具时，别再把英文 Failed to fetch 丢给客户。直接给他能照做的步骤。 */
+function showConnectError(msg) {
+  const box = $('#connect-alert'); if (!box || box.dataset.on) return;
+  box.dataset.on = '1';
+  box.className = 'connect-alert';
+  box.innerHTML = `<b>⚠️ ${esc(msg || CONNECT_TIP)}</b>
+    <div style="margin-top:6px">👉 <span class="need">需要你操作：</span>按下面三步做完，再点「重新连接」。</div>
+    <ol>
+      <li>如果你还没装工具，先${setupLink('下载安装包（约 80 MB）')}，在 WorkBuddy 里把这个文件发给他，让他装好。</li>
+      <li>打开电脑上的 WorkBuddy，跟他说一句「把混剪工具打开」。等他说启动好了，<b>用的时候别把他关掉</b>。</li>
+      <li>回到这个网页，点下面的「重新连接」。首次弹窗里的地址不用改，直接点「确定」。</li>
+    </ol>
+    <div class="row"><button class="btn primary sm" id="conn-retry">重新连接</button><button class="btn sm" id="conn-reset">地址不对，重新填</button></div>`;
+  $('#conn-retry').onclick = () => { clearConnectError(); probeConnection(); };
+  $('#conn-reset').onclick = resetApiBase;
+}
+function clearConnectError() {
+  const box = $('#connect-alert'); if (!box) return;
+  box.dataset.on = ''; box.className = 'hidden'; box.innerHTML = '';
+}
+async function probeConnection() {
+  try {
+    const r = await fetch(apiUrl('/api/env'), { cache: 'no-store' });
+    if (!r.ok) throw new Error('status ' + r.status);
+    clearConnectError(); return true;
+  } catch (e) { showConnectError(); return false; }
+}
 const fmtSize = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
 const fmtT = s => { s = Math.round(s); return s >= 60 ? Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒' : s + ' 秒'; };
 /* 切割耗时预估：首次切割的瓶颈是「转写文案」(ASR medium)，本地实测 40s 短片单条约 4~5 分钟，
@@ -233,13 +274,15 @@ function viewHome() {
       <b>先在自己电脑上把工具装好，这个网页才能用。</b><br>
       这个网页只是个操作窗口，真正干活的软件装在你自己电脑里——<b>视频不会上传到网上，全在你自己电脑上处理</b>。第一次用，按下面三步准备一次就行：
       <ol style="margin:10px 0 0;padding-left:20px;line-height:1.9">
-        <li><b>把安装包交给 WorkBuddy</b>：在你电脑的 WorkBuddy 里，把文件「个护家清混剪方案_video-mix-studio.zip」发给他，让他帮你装好。<b>这一步没做，后面切视频、做混剪都没法用。</b></li>
+        <li><b>把安装包交给 WorkBuddy</b>：先${setupLink('点这里下载安装包（约 80 MB）')}，下载后在你电脑的 WorkBuddy 里把这个文件发给他，让他帮你装好。<b>这一步没做，后面切视频、做混剪都没法用。</b></li>
         <li><b>让 WorkBuddy 把工具打开</b>：跟他说一声要开始用混剪工具，他会帮你启动。<b>用的时候别把他关掉。</b></li>
         <li><b>用 Chrome 或 Edge 打开这个网页</b>：第一次会弹个小窗口问你一个地址，<b>那个地址不用改，直接点「确定」就行</b>，以后就不用再填了。</li>
       </ol>
       <b>切视频、做混剪这些活，都是 WorkBuddy 在你电脑上帮你干。</b>你在网页上传视频、确认切点、选好要怎么剪，然后按页面提示回到 WorkBuddy 说一句话，他就开始干活，做完网页上会自己冒出新结果。
     </div>`;
   }
+  // 主动探一次本机工具：连不上就给客户看能照做的步骤，而不是等他点按钮才报 Failed to fetch
+  probeConnection();
 }
 async function createJob(mode) {
   const j = await post('/api/jobs', { mode });
@@ -312,6 +355,7 @@ function viewRaw() {
     <div class="card-h"><div><h2>① 上传原片</h2>
       <p class="muted" style="margin:0">建议 5 条以上、15 条以下。<br>
         <span class="hint">为什么：混剪是把每条原片的同一段互相替换，原片越多，每段能替换的版本就越多，能拼出的不重复成片也越多；但切割要一条条处理，条数太多等待会很久，所以建议一次别超过 15 条。</span></p></div></div>
+    ${IS_CLOUD ? `<div class="notice info" style="margin:0 0 12px">还没装工具？${setupLink('点这里下载安装包（约 80 MB）')}，下载后交给 WorkBuddy 装好就能用。</div>` : ''}
     ${uploader('原片')}
   </div>
   <div class="card">
@@ -973,7 +1017,7 @@ async function upload(files) {
         x.setRequestHeader('X-Filename', encodeURIComponent(f.name));
         x.upload.onprogress = e => { if (e.lengthComputable) row.querySelector('i').style.width = (100 * e.loaded / e.total) + '%'; };
         x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch { } x.status < 300 ? ok() : no(new Error(r.error || '上传失败')); };
-        x.onerror = () => no(new Error('网络中断'));
+        x.onerror = () => { showConnectError(); no(new Error('电脑上的工具没连上，请让 WorkBuddy 重新打开')); };
         x.send(f);
       });
     } catch (e) { toast(f.name + '：' + e.message, true); row.remove(); }
