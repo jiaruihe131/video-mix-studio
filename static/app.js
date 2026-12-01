@@ -828,6 +828,11 @@ function packedResult(pc) {
 }
 
 /* ───── 混剪（两入口共用） ───── */
+function assessSuggest(a) {
+  if (!a) return 0;
+  const cap = Math.max(1, a.count_floor || 0);
+  return Math.max(1, Math.min(cap, a.count_recommended || cap));
+}
 function viewMix() {
   const j = JOB;
   if (j.stage === 'queued') return busyCard('已投递，等待 WorkBuddy',
@@ -851,6 +856,7 @@ function viewMix() {
       <p class="hint" style="margin:6px 0 0">${desc}</p></div>`;
   };
   const dedupeVal = a ? a.dedupe : 40;
+  const target0 = assessSuggest(a);
   return `
   <div class="card"><div class="card-h"><div><h2>要不要智能建议</h2>
     <p class="muted" style="margin:0">这一步只影响「结果页附加的建议」，不会改变成片本身。直接出片用第一种就行。</p></div></div>
@@ -876,6 +882,7 @@ function viewMix() {
   <div class="card" style="position:sticky;bottom:12px;box-shadow:0 -6px 18px rgba(16,24,40,.08)">
     <div class="row"><button class="btn primary big" id="do-mix" ${a && a.status !== 'fix_first' ? '' : 'disabled'}>开始混剪</button>
       <label class="row" style="gap:6px"><input type="checkbox" id="sample" checked> 先只出 3 条样片看效果</label>
+      <span class="need" id="sample-hint">${a ? `不勾选就直接出全部 ${target0} 条混剪` : ''}</span>
       <span class="hint">${a ? '' : '请先点「看看能出多少条」'}</span></div></div>`;
 }
 function assessView(a) {
@@ -884,7 +891,7 @@ function assessView(a) {
   const st = a.blockers && a.blockers.length ? ['bad', '素材有问题，先看下面']
     : cap >= 10 ? ['ok', '素材够用，可以出片'] : cap >= 1 ? ['warn', '能出，但条数不多；想更多就得补素材'] : ['bad', '目前排不出，需要补素材'];
 
-  const suggest = Math.max(1, Math.min(cap, a.count_recommended || cap));
+  const suggest = assessSuggest(a);
   // 只列客户真能出的条数，不给超过上限的选项（选了也出不来）
   const picks = [...new Set([1, 3, 5, 10, 20, 50, 100, suggest, cap])].filter(x => x >= 1 && x <= cap).sort((x, y) => x - y);
   const opt = picks.map(n => `<option value="${n}" ${n === suggest ? 'selected' : ''}>${n} 条${n === cap ? '（最多）' : ''}${n === suggest && n !== cap ? '（建议）' : ''}</option>`).join('');
@@ -1066,6 +1073,20 @@ function bind() {
     await post(`/api/jobs/${j.id}/reuse`);
     await loadJob(j.id); render(); toast('已回到混剪页，片段直接复用，没有重新切割');
   });
+  const sh = $('#sample-hint');
+  if (sh) {
+    const box = $('#sample'), sel = $('#target');
+    const upd = () => {
+      if (!box || !sel) return;
+      const n = +sel.value || 0;
+      sh.textContent = box.checked
+        ? `不勾选就直接出全部 ${n} 条混剪`
+        : `已取消勾选：会直接出全部 ${n} 条混剪`;
+    };
+    if (box) box.onchange = upd;
+    if (sel) sel.onchange = upd;
+    upd();
+  }
   const af = $('#allow-floor'); if (af) af.onchange = () => $('#floor-wrap').classList.toggle('on', af.checked);
   if (j.stage === 'mixing') renderMixProgress();
 }
