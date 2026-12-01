@@ -740,49 +740,73 @@ function viewMix() {
   if (j.stage === 'mixing') return busyMix();
   if (j.stage === 'done') { setTimeout(loadOutputs, 0); return doneView(); }
   const a = j.assess, mx = j.mix || {};
+  // 模型分两类：主推（大白话）与高级（API 类，收进折叠）
+  const primary = MODELS.filter(m => m.kind !== 'api');
+  const advanced = MODELS.filter(m => m.kind === 'api');
+  const modelCard = m => {
+    const wb = m.kind === 'workbuddy';
+    const name = m.kind === 'local' ? '自动拼接（推荐先用这个）' : wb ? '让我电脑上的 WorkBuddy 给建议' : esc(m.name);
+    const desc = m.kind === 'local'
+      ? '不用任何设置，直接把片段拼成成片。出片快，效果稳定。'
+      : wb ? '让你电脑上的 WorkBuddy 帮忙看一下各段怎么接更好，建议会附在结果里；不用额外花钱。'
+      : esc(m.desc || '');
+    return `<div class="model ${SEL_MODEL === m.id ? 'sel' : ''} ${m.configured ? '' : 'dis'}" data-model="${esc(m.id)}">
+      <div class="t"><b>${name}</b>${wb ? '<span class="badge ok">推荐</span>' : ''}${!m.configured && m.kind === 'workbuddy' ? '<span class="badge warn">未启用</span>' : ''}</div>
+      <p class="hint" style="margin:6px 0 0">${desc}</p></div>`;
+  };
+  const dedupeVal = a ? a.dedupe : 40;
   return `
-  <div class="card"><div class="card-h"><div><h2>选择模型</h2>
-    <p class="muted" style="margin:0">模型负责分析各段衔接并给出建议；拼接和去重由本地规则保证，模型不会改动成片。</p></div>
-    <button class="btn sm" id="open-settings">管理模型 / 填 API</button></div>
-    <div class="notice bad" style="margin:10px 0"><span class="need">👉 需要你选：点下面一个模型（不确定就选「内置规则」，不用填任何 Key），再到下面点「开始混剪」。</span></div>
-    <div class="models">${MODELS.map(m => `
-      <div class="model ${SEL_MODEL === m.id ? 'sel' : ''} ${m.configured ? '' : 'dis'}" data-model="${esc(m.id)}">
-        <div class="t"><b>${esc(m.name)}</b><span class="badge ${m.configured ? 'ok' : 'warn'}">${m.kind === 'local' ? '本地' : m.kind === 'workbuddy' ? (m.configured ? '已就绪' : '未启用') : m.configured ? '已配置' : '缺 API Key'}</span></div>
-        <p class="hint" style="margin:6px 0 0">${esc(m.desc)}${m.model ? `<br>模型：${esc(m.model)}` : ''}</p></div>`).join('')}</div>
-    ${SEL_MODEL === 'workbuddy' ? '<div class="notice info" style="margin-top:10px"><b>WorkBuddy 评审是异步的：</b>点开始后先用规则引擎正常出片，评审请求投递到本机 WorkBuddy，等它处理完（自动化每小时一次，或手动在 WorkBuddy 里说「处理混剪评审信箱」立即处理），意见会回填到结果页。<b>不需要填任何 API Key，用 WorkBuddy 自己的额度。</b></div>' : ''}
-    ${MODELS.length <= 2 ? '<p class="hint" style="margin-top:10px">想要同步的大模型评审？点右上「管理模型 / 填 API」添加自己的接口。没有也能用，内置规则引擎已足够出片。</p>' : ''}
+  <div class="card"><div class="card-h"><div><h2>要不要智能建议</h2>
+    <p class="muted" style="margin:0">这一步只影响「结果页附加的建议」，不会改变成片本身。直接出片用第一种就行。</p></div></div>
+    <div class="notice bad" style="margin:10px 0"><span class="need">👉 需要你选：点下面一个，拿不准就选第一种「自动拼接」。</span></div>
+    <div class="models">${primary.map(modelCard).join('')}</div>
+    ${advanced.length ? `<details style="margin-top:10px"><summary class="hint" style="cursor:pointer">高级：用我自己的接口（一般不用）</summary>
+      <div class="models" style="margin-top:10px">${advanced.map(modelCard).join('')}</div></details>` : ''}
+    <p class="hint" style="margin-top:10px"><button class="link" id="open-settings" style="padding:0">高级设置：管理自己的接口</button></p>
   </div>
   <div class="card"><h2>要出多少条</h2>
-    <div class="form" style="max-width:520px">
-      <label>目标条数</label><input type="number" id="target" min="1" max="3000" value="${mx.target || (a && a.target) || 50}">
-      <label>平台去重要求</label><select id="dedupe"><option value="40">40%（平台底线）</option><option value="50">50%</option><option value="60">60%</option></select>
-      <label>拼接方式</label><select id="mode"><option value="cut">硬切（快，推荐）</option><option value="fade">叠化（慢约 8 倍）</option></select>
+    <div class="form" style="max-width:560px">
+      <label>画面去重要求</label><select id="dedupe">
+        <option value="40" ${dedupeVal == 40 ? 'selected' : ''}>40%（平台底线，条数最多）</option>
+        <option value="50" ${dedupeVal == 50 ? 'selected' : ''}>50%（稍稳一点）</option>
+        <option value="60" ${dedupeVal == 60 ? 'selected' : ''}>60%（更稳）</option>
+        <option value="75" ${dedupeVal == 75 ? 'selected' : ''}>75%（最稳，条数较少）</option></select>
+      <label>画面怎么切</label><select id="mode"><option value="cut">直接切（快，推荐）</option><option value="fade">柔和过渡（慢很多）</option></select>
     </div>
-    <div class="row" style="margin-top:14px"><button class="btn" id="do-assess">先评估能出多少条</button>
-      <span class="hint">评估不会出片，几秒钟</span></div>
+    <div class="row" style="margin-top:14px"><button class="btn" id="do-assess">看看能出多少条</button>
+      <span class="hint">只是算一下，不会出片；几秒钟</span></div>
     <div id="assess-out">${a ? assessView(a) : ''}</div>
   </div>
   <div class="card" style="position:sticky;bottom:12px;box-shadow:0 -6px 18px rgba(16,24,40,.08)">
     <div class="row"><button class="btn primary big" id="do-mix" ${a && a.status !== 'fix_first' ? '' : 'disabled'}>开始混剪</button>
       <label class="row" style="gap:6px"><input type="checkbox" id="sample" checked> 先只出 3 条样片看效果</label>
-      <span class="hint">${a ? '' : '请先点「先评估」'}</span></div></div>`;
+      <span class="hint">${a ? '' : '请先点「看看能出多少条」'}</span></div></div>`;
 }
 function assessView(a) {
-  const st = { ready: ['ok', '数量充足'], ready_tight: ['warn', '刚好够'], need_more: ['warn', '不够，需要补素材'], fix_first: ['bad', '需要先修复'] }[a.status] || ['warn', a.status];
+  // 目标条数档位：从素材实际能出的条数里选，不让客户瞎填
+  const cap = Math.max(1, a.count_floor || 0);
+  const st = a.blockers && a.blockers.length ? ['bad', '素材有问题，先看下面']
+    : cap >= 10 ? ['ok', '素材够用，可以出片'] : cap >= 1 ? ['warn', '能出，但条数不多；想更多就得补素材'] : ['bad', '目前排不出，需要补素材'];
+
+  const suggest = Math.max(1, Math.min(cap, a.count_recommended || cap));
+  // 只列客户真能出的条数，不给超过上限的选项（选了也出不来）
+  const picks = [...new Set([1, 3, 5, 10, 20, 50, 100, suggest, cap])].filter(x => x >= 1 && x <= cap).sort((x, y) => x - y);
+  const opt = picks.map(n => `<option value="${n}" ${n === suggest ? 'selected' : ''}>${n} 条${n === cap ? '（最多）' : ''}${n === suggest && n !== cap ? '（建议）' : ''}</option>`).join('');
   return `<div class="sep"></div>
-    <div class="kpis">
-      <div class="kpi"><div class="n">${a.segments}</div><div class="l">段位数</div></div>
-      <div class="kpi"><div class="n">${a.count_recommended}</div><div class="l">推荐口径可出（条）</div></div>
-      <div class="kpi"><div class="n">${a.count_floor}</div><div class="l">平台底线可出（条）</div></div>
-      <div class="kpi"><div class="n">${Math.min(...a.versions)}–${Math.max(...a.versions)}</div><div class="l">每段版本数</div></div></div>
-    ${a.dedupe_note ? `<div class="notice info" style="margin-top:12px"><b>${a.dedupe}% 去重怎么算：</b>${esc(a.dedupe_note)}</div>` : ''}
-    <div class="notice ${st[0]}" style="margin-top:12px"><b>${st[1]}</b>（目标 ${a.target} 条）
+    <div class="notice ok" style="margin-top:12px"><b>算好了：</b>你提供了 <b>${a.segments}</b> 个段落、每段 <b>${Math.min(...a.versions)}–${Math.max(...a.versions)}</b> 个不同版本。
+      按你选的 <b>${a.dedupe}%</b> 去重要求，<b>最多能出 ${cap} 条</b>${a.count_recommended && a.count_recommended !== cap ? `；想更有把握、留余量的话出 <b>${a.count_recommended} 条</b>` : ''}。</div>
+    <div class="kpis" style="margin-top:12px">
+      <div class="kpi"><div class="n">${cap}</div><div class="l">最多能出（条）</div></div>
+      <div class="kpi"><div class="n">${a.count_recommended || cap}</div><div class="l">稳妥建议（条）</div></div>
+      <div class="kpi"><div class="n">${a.dedupe}%</div><div class="l">画面去重要求</div></div>
+    </div>
+    <div class="form" style="max-width:560px;margin-top:14px">
+      <label><b class="need">👉 需要你选：</b>想出多少条</label>
+      <select id="target">${opt}</select></div>
+    <div class="notice ${st[0]}" style="margin-top:12px"><b>${st[1]}</b>
       ${a.advice.length ? `<ul>${a.advice.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>
     ${a.blockers.length ? `<div class="notice bad"><b>必须先修复</b><ul>${a.blockers.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     ${a.warnings.length ? `<div class="notice warn"><ul style="margin:0">${a.warnings.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
-    ${(a.count_recommended < a.target && a.count_floor >= a.target) ? `<label class="check" id="floor-wrap" style="margin-top:10px">
-      <input type="checkbox" id="allow-floor"><span><b>允许降到平台底线口径</b>（推荐口径只能出 ${a.count_recommended} 条，底线口径能出满 ${a.target} 条）<br>
-      <span class="hint">底线口径下两条成片之间相同画面更多，平台判重的余量小。不勾选就只出推荐口径能排的条数。</span></span></label>` : ''}
     ${a.structure_tips.length ? `<div class="notice info"><b>段落调整建议</b><ul>${a.structure_tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}`;
 }
 function busyMix() {
@@ -887,18 +911,20 @@ function bind() {
     const m = MODELS.find(x => x.id === el.dataset.model);
     if (!m.configured) {
       toast(m.kind === 'workbuddy'
-        ? '信箱未启用：请先在本机 WorkBuddy 里启用「混剪评审信箱」自动化，或点「管理模型」看说明'
-        : '这个模型还没有填 API Key，请先点右上「管理模型 / 填 API」', true);
+        ? '电脑上还没启用这个建议功能，请在 WorkBuddy 里启用「混剪评审信箱」，或选第一种「自动拼接」'
+        : '这个接口还没设置好，请选第一种「自动拼接」', true);
       return;
     }
-    SEL_MODEL = m.id; render();   // 重渲染，显示/隐藏 WorkBuddy 异步说明
+    SEL_MODEL = m.id; render();
   });
   on('#open-settings', async () => openSettings());
   on('#do-assess', async () => {
-    const b = $('#do-assess'); b.disabled = true; b.textContent = '评估中…';
-    try { await post(`/api/jobs/${j.id}/assess`, { target: +$('#target').value, dedupe: +$('#dedupe').value }); }
-    finally { await loadJob(j.id); const keep = { t: $('#target').value, d: $('#dedupe').value, m: $('#mode').value }; render();
-      $('#target').value = keep.t; $('#dedupe').value = keep.d; $('#mode').value = keep.m; }
+    const b = $('#do-assess'); b.disabled = true; b.textContent = '计算中…';
+    const d = $('#dedupe').value, m = $('#mode').value;
+    // quick 模式只算能出多少条，秒级返回；target 给个够用的上限即可
+    try { await post(`/api/jobs/${j.id}/assess`, { target: 200, dedupe: +d, quick: true }); }
+    finally { await loadJob(j.id); render();
+      const dd = $('#dedupe'), mm = $('#mode'); if (dd) dd.value = d; if (mm) mm.value = m; }
   });
   on('#do-mix', async () => {
     const t = +$('#target').value;
