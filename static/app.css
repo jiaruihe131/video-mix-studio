@@ -94,6 +94,11 @@ h3{font-size:14px;margin:0 0 4px;font-weight:600}
 .notice b{font-weight:600}
 /* 所有需要客户亲自操作的提示统一红字加粗，一眼能看到 */
 .need{color:var(--bad)!important;font-weight:600}
+.connect-alert{position:sticky;top:0;z-index:80;margin:10px auto;max-width:960px;padding:14px 16px;border:1.5px solid var(--bad);border-radius:10px;background:var(--bad-bg);color:#7a271a;box-shadow:0 4px 14px rgba(0,0,0,.08)}
+.connect-alert b{font-size:15px}
+.connect-alert ol{margin:8px 0 0;padding-left:20px;line-height:1.8}
+.connect-alert .row{margin-top:10px}
+.connect-alert a{color:var(--bad);font-weight:600}
 .active-job{color:var(--brand);font-weight:600;text-decoration:none;cursor:pointer}
 .active-job:hover{text-decoration:underline}
 
