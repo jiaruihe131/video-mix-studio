@@ -28,9 +28,11 @@ function ensureApiBase() {
   const localHost = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
   if (API_BASE || localHost) return true;
   const tip = prompt(
-    '这个页面在云端，但需要连接你本机的混剪服务。\n' +
-    '请先在本机运行 webapp/start.sh，然后把本机地址填进来：\n' +
-    '（默认 http://localhost:8765）',
+    '第一次使用，需要先连上你自己电脑上的混剪程序。\n\n' +
+    '先确认两件事：\n' +
+    '1. 已经把技能包交给 WorkBuddy 装好了\n' +
+    '2. WorkBuddy 已经帮你把混剪程序打开，而且还在运行\n\n' +
+    '下面这个地址不用改，直接点「确定」就行。',
     'http://localhost:8765');
   if (!tip) return false;
   let v = tip.trim();
@@ -212,14 +214,14 @@ function viewHome() {
   }).catch(() => { });
   if (IS_CLOUD) {
     $('#cloud-guide').innerHTML = `<div class="notice warn" style="margin:0 0 18px">
-      <b>先在自己电脑上装好 WorkBuddy 技能，这个网页才能用。</b><br>
-      这个页面只是操作界面，真正的切割、混剪出片都在你自己的电脑上运行，视频不会上传到网上。按下面三步准备一次即可：
+      <b>先在自己电脑上把工具装好，这个网页才能用。</b><br>
+      这个网页只是个操作窗口，真正干活的软件装在你自己电脑里——<b>视频不会上传到网上，全在你自己电脑上处理</b>。第一次用，按下面三步准备一次就行：
       <ol style="margin:10px 0 0;padding-left:20px;line-height:1.9">
-        <li><b>把技能包 zip 上传到 WorkBuddy 部署</b>：在本机 WorkBuddy 上传「个护家清混剪方案_video-mix-studio.zip」，让它完成安装部署。<b>没有这一步，后面的切割和混剪都无法进行。</b></li>
-        <li><b>启动本机服务</b>：让本机 WorkBuddy 帮你运行技能目录里的 <span class="code">webapp/start.sh</span>（它装了 zip 就知道这个文件在哪），保持这个服务窗口开着。</li>
-        <li><b>用 Chrome / Edge 打开本页</b>：首次会弹框让你填本机地址（默认 <span class="code">http://localhost:8765</span>），填一次以后自动记住。</li>
+        <li><b>把安装包交给 WorkBuddy</b>：在你电脑的 WorkBuddy 里，把文件「个护家清混剪方案_video-mix-studio.zip」发给他，让他帮你装好。<b>这一步没做，后面切视频、做混剪都没法用。</b></li>
+        <li><b>让 WorkBuddy 把工具打开</b>：跟他说一声要开始用混剪工具，他会帮你启动。<b>用的时候别把他关掉。</b></li>
+        <li><b>用 Chrome 或 Edge 打开这个网页</b>：第一次会弹个小窗口问你一个地址，<b>那个地址不用改，直接点「确定」就行</b>，以后就不用再填了。</li>
       </ol>
-      <b>切割和混剪都要在 WorkBuddy 里选模型 / 触发：</b>你在网页上传原片、确认切点、选模型后，点对应的处理方式时，页面会提示你到本机 WorkBuddy 说一句「处理混剪任务」（评审类模型说「处理混剪评审信箱」），WorkBuddy 用好本机的额度和算力完成切割 / 混剪，页面会自动刷新结果。
+      <b>切视频、做混剪这些活，都是 WorkBuddy 在你电脑上帮你干。</b>你在网页上传视频、确认切点、选好要怎么剪，然后按页面提示回到 WorkBuddy 说一句话，他就开始干活，做完网页上会自己冒出新结果。
     </div>`;
   }
 }
