@@ -274,7 +274,8 @@ function viewHome() {
       <div class="cta"><button class="btn big">查看指引并上传 →</button></div>
     </div>
   </div>
-  <div id="home-env"></div>`;
+  <div id="home-env"></div>
+  ${IS_CLOUD ? '' : `<p class="hint" style="margin-top:18px">你现在打开的是<b>本机直连地址</b>，功能和网页版一样。想用固定网址：<a href="https://jiaruihe131.github.io/video-mix-studio/" target="_blank" rel="noopener">网页版地址</a>（推荐用这个）。</p>`}`;
   $('#e-raw').onclick = guard(() => createJob('raw'));
   $('#e-packed').onclick = guard(() => createJob('packed'));
   // 进行中的任务：返回首页后还能一键回到运行页，不会"找不到任务"
