@@ -284,7 +284,8 @@ function render() {
 
 function viewError() {
   return `<div class="notice bad"><b>这一步没有成功</b><br>${esc(JOB.error)}
-    <div class="row" style="margin-top:10px"><button class="btn sm" id="retry">返回上一步</button></div></div>
+    <div class="hint" style="margin-top:8px">点「返回上一步」会回到可以重新操作的地方，改完再试一次即可。</div>
+    <div class="row" style="margin-top:10px"><button class="btn primary sm" id="retry">返回上一步，重新调整</button></div></div>
     ${logBox()}`;
 }
 const logBox = () => JOB.log && JOB.log.length ? `<div class="logbox">${esc(JOB.log.join('\n'))}</div>` : '';
