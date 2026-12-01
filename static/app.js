@@ -1,0 +1,990 @@
+/* 混剪工作台 前端（无依赖，原生 JS） */
+const $ = (s, r = document) => r.querySelector(s);
+const app = $('#app');
+let JOB = null, POLL = null, MODELS = [], ENV = null, SEL_MODEL = 'rules';
+let PENDING_CUTS = {};   // 复核页跨原片暂存的切点改动：{ 原片名: [切点...] }。统一在最后一次性应用。
+
+/* ── API 地址 ─────────────────────────────────────────────────────
+   本机部署：同源，API_BASE 留空。
+   GitHub Pages 部署：页面在 https://xxx.github.io，后端在本机 http://localhost:8765，
+   需要把 API_BASE 指到本机。三处配置（优先级从高到低）：
+     1) URL 参数 ?api=http://localhost:8765   （一次性，分享链接带参数最方便）
+     2) localStorage.mix_api                  （浏览器记住）
+     3) 默认：同源（''）                       （本机直接开 localhost 时）
+   这样同一份前端既能放 GitHub Pages，也能直接由本机后端托管。
+*/
+let API_BASE = '';
+try {
+  const q = new URLSearchParams(location.search).get('api');
+  API_BASE = q || localStorage.getItem('mix_api') || '';
+} catch (_) { }
+if (API_BASE.endsWith('/')) API_BASE = API_BASE.slice(0, -1);
+const apiUrl = path => API_BASE + path;   // path 一律以 / 开头
+const IS_CLOUD = !!API_BASE && !['localhost', '127.0.0.1', '::1'].includes(location.hostname);  // 页面在 GitHub Pages 等云端
+
+/* GitHub Pages 上首次打开时，引导客户填本机后端地址（存 localStorage）。
+   本机直接开 localhost 时 API_BASE 为空=同源，不需要这一步。 */
+function ensureApiBase() {
+  const localHost = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
+  if (API_BASE || localHost) return true;
+  const tip = prompt(
+    '这个页面在云端，但需要连接你本机的混剪服务。\n' +
+    '请先在本机运行 webapp/start.sh，然后把本机地址填进来：\n' +
+    '（默认 http://localhost:8765）',
+    'http://localhost:8765');
+  if (!tip) return false;
+  let v = tip.trim();
+  if (!/^https?:\/\//.test(v)) v = 'http://' + v;
+  API_BASE = v.replace(/\/$/, '');
+  localStorage.setItem('mix_api', API_BASE);
+  location.reload();
+  return false;
+}
+
+const api = async (path, opt = {}) => {
+  const r = await fetch(apiUrl(path), opt);
+  const t = await r.text();
+  let j; try { j = JSON.parse(t); } catch { j = { error: t.slice(0, 200) }; }
+  if (!r.ok) throw new Error(j.error || ('请求失败 ' + r.status));
+  return j;
+};
+const post = (p, b = {}) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtSize = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
+const fmtT = s => { s = Math.round(s); return s >= 60 ? Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒' : s + ' 秒'; };
+const L = i => String.fromCharCode(65 + i);
+
+/* ── 区间锁定播放器 ───────────────────────────────────────────────
+   原生 video controls 的进度条走的是整条原片，拖一下就跑到别的段，客户迷惑。
+   这里去掉原生 controls，自绘一条只在本段 [start,end] 内走的进度条：
+     · 进度条 0~1000 映射本段起止，显示"片段内时间 / 段长"
+     · 拖动 seek 锁死在区间内，拖不出去
+     · 播放到 end 自动暂停（rAF 逐帧盯，不用低频 timeupdate）
+   getBounds() 返回 [start,end]，可动态（红线拖动后段边界会变）。
+*/
+function wireSegPlayer(video, getBounds, opt = {}) {
+  if (!video) return null;
+  video.removeAttribute('controls');
+  video.playsInline = true;
+  const bar = document.createElement('div');
+  bar.className = 'rp';
+  bar.innerHTML = `<button type="button" class="rp-play" title="播放/暂停">▶</button>
+    <input type="range" class="rp-seek" min="0" max="1000" value="0" step="1">
+    <span class="rp-time">0:00 / 0:00</span>`;
+  video.insertAdjacentElement('afterend', bar);
+  const playBtn = bar.querySelector('.rp-play');
+  const seek = bar.querySelector('.rp-seek');
+  const timeEl = bar.querySelector('.rp-time');
+  const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  const bounds = () => { const [a, b] = getBounds(); return [Math.max(0, a || 0), Math.max((a || 0) + 0.5, b || (a || 0) + 1)]; };
+  let raf = null, dragging = false;
+
+  const paintTime = () => {
+    const [a, b] = bounds();
+    const cur = Math.max(a, Math.min(b, video.currentTime || a));
+    timeEl.textContent = mmss(cur - a) + ' / ' + mmss(b - a);
+    if (!dragging) seek.value = String(Math.round((cur - a) / (b - a) * 1000));
+  };
+  const stopWatch = () => { if (raf) { cancelAnimationFrame(raf); raf = null; } };
+  const watch = () => {
+    raf = null;
+    const [a, b] = bounds();
+    if (video.paused || video.ended) { paintTime(); return; }
+    if (video.currentTime >= b - 0.05) {
+      video.pause(); playBtn.textContent = '▶'; paintTime();
+      if (opt.onEnd) opt.onEnd();
+      return;
+    }
+    paintTime();
+    raf = requestAnimationFrame(watch);
+  };
+  const startWatch = () => { stopWatch(); if (!video.paused) raf = requestAnimationFrame(watch); };
+  const playFrom = t => {
+    const [a, b] = bounds();
+    let to = t == null ? video.currentTime : t;
+    if (to < a || to >= b - 0.05) to = a;       // 停在段尾就从头播
+    try { video.currentTime = to; } catch (_) {}
+    video.play().then(() => { playBtn.textContent = '❚❚'; startWatch(); }).catch(() => {});
+  };
+  playBtn.onclick = () => {
+    if (video.paused) playFrom(); else { video.pause(); playBtn.textContent = '▶'; stopWatch(); }
+  };
+  seek.addEventListener('pointerdown', () => { dragging = true; });
+  seek.addEventListener('pointerup', () => { dragging = false; });
+  seek.addEventListener('input', () => {
+    const [a, b] = bounds();
+    const to = a + (+seek.value / 1000) * (b - a);
+    try { video.currentTime = Math.max(a, Math.min(b - 0.02, to)); } catch (_) {}
+    paintTime();
+  });
+  video.addEventListener('timeupdate', () => {
+    const [a, b] = bounds();
+    // 兜底：万一越界（如被外部 seek），直接停在本段尾，不让它跑到下一段
+    if (video.currentTime >= b + 0.02) { video.pause(); try { video.currentTime = b - 0.05; } catch (_) {} playBtn.textContent = '▶'; stopWatch(); }
+    paintTime();
+  });
+  video.addEventListener('ended', () => { playBtn.textContent = '▶'; stopWatch(); paintTime(); });
+  video.addEventListener('play', () => { playBtn.textContent = '❚❚'; startWatch(); });
+  video.addEventListener('pause', () => { playBtn.textContent = '▶'; stopWatch(); paintTime(); });
+  if (opt.ready) opt.ready(() => { const [a] = bounds(); try { video.currentTime = a; } catch (_) {} paintTime(); });
+  else paintTime();
+  return { playFrom, refresh: paintTime, video };
+}
+
+function toast(msg, bad) {
+  const t = $('#toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : '');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), bad ? 5000 : 2600);
+}
+const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
+
+/* ───────── 步骤条 ───────── */
+const FLOW = {
+  raw: ['上传原片', '确认素材框架', '自动切割', '确认切割效果', '选择模型混剪'],
+  packed: ['打包指引', '上传切片', '体检', '选择模型混剪'],
+};
+function stepIndex(job) {
+  const s = job.stage;
+  if (job.mode === 'raw') {
+    if (s === 'queued' || s === 'splitting' || s === 'recutting') return 2;
+    if (s === 'review') return 3;
+    if (['ready', 'mixing', 'done'].includes(s)) return 4;
+    return job.framework_ack ? 1 : (job.files.length ? 1 : 0);
+  }
+  if (['ready', 'mixing', 'done'].includes(s)) return 3;
+  return job.files.length ? 2 : 1;
+}
+function stepsBar(job) {
+  const cur = stepIndex(job);
+  return `<ol class="steps">${FLOW[job.mode].map((n, i) =>
+    `<li class="${i < cur ? 'done' : i === cur ? 'cur' : ''}">${n}</li>`).join('')}</ol>`;
+}
+
+/* ───────── 首页：两个入口 ───────── */
+function viewHome() {
+  stopPoll(); JOB = null; location.hash = '';
+  app.innerHTML = `
+  <h1>短视频混剪工作台</h1>
+  <p class="lead">上传素材，自动切成段落，确认后再按段位随机拼接出一批互不重复的成片。</p>
+  <div id="cloud-guide"></div>
+  <div id="cmd-banner"></div>
+  <div class="entry">
+    <div class="card" id="e-raw">
+      <span class="tag">入口一</span>
+      <h2>我有原片，帮我切割</h2>
+      <p class="muted" style="margin:0">上传多条原片，自动按「换人 / 换镜头」切成段落。</p>
+      <ul>
+        <li>自动识别换人点，刀口落在话说完、画面整刀切换的位置</li>
+        <li>切完在网页上给你<b>原片时间条 + 每个片段</b>，你确认后才开始混剪</li>
+        <li>用时：一条 2 分钟的片子切割耗时约 2 分钟，建议一次性上传小于等于 15 条片</li>
+      </ul>
+      <div class="notice warn" style="margin:0"><b>前提：</b>这批原片的内容框架要基本一致（同样的段落顺序），否则拼出来内容不连贯。</div>
+      <div class="cta"><button class="btn primary big">上传原片 →</button></div>
+    </div>
+    <div class="card" id="e-packed">
+      <span class="tag">入口二</span>
+      <h2>我已经切好并打包了</h2>
+      <p class="muted" style="margin:0">自己按段落切好、按 A1 / B3 命名，直接上传混剪。</p>
+      <ul>
+        <li>页面里有打包指引，照着命名即可</li>
+        <li>自动体检：缺段、重名、读不了的文件都会提示</li>
+        <li>体检通过后直接进入混剪，不需要再确认切割</li>
+      </ul>
+      <div class="cta"><button class="btn big">查看指引并上传 →</button></div>
+    </div>
+  </div>
+  <div id="home-env"></div>`;
+  $('#e-raw').onclick = guard(() => createJob('raw'));
+  $('#e-packed').onclick = guard(() => createJob('packed'));
+  api('/api/commands').then(c => {
+    if (c.mode === 'workbuddy' && c.pending > 0) {
+      $('#cmd-banner').innerHTML = `<div class="notice warn" style="margin:12px 0"><b>有 ${c.pending} 个任务等 WorkBuddy 处理。</b>
+        请打开本机 WorkBuddy 说一句「处理混剪任务」，处理完这里会自动更新。</div>`;
+    }
+  }).catch(() => { });
+  api('/api/env').then(e => {
+    ENV = e; const miss = [];
+    if (!e.ffmpeg) miss.push('ffmpeg');
+    if (!e.voice) miss.push('声纹组件（识别换人点需要，原片入口不可用）');
+    if (!e.asr) miss.push('文案转写组件（不影响使用，但无法检查「话说完」）');
+    $('#home-env').innerHTML = miss.length
+      ? `<div class="notice warn" style="margin-top:18px">运行环境缺少：${miss.map(esc).join('；')}。详见安装说明。</div>`
+      : `<p class="hint" style="margin-top:16px">运行环境正常 · 可用磁盘 ${e.free_gb} GB · ${e.cpu} 核</p>`;
+  }).catch(() => { });
+  if (IS_CLOUD) {
+    $('#cloud-guide').innerHTML = `<div class="notice warn" style="margin:0 0 18px">
+      <b>先在自己电脑上装好 WorkBuddy 技能，这个网页才能用。</b><br>
+      这个页面只是操作界面，真正的切割、混剪出片都在你自己的电脑上运行，视频不会上传到网上。按下面三步准备一次即可：
+      <ol style="margin:10px 0 0;padding-left:20px;line-height:1.9">
+        <li><b>把技能包 zip 上传到 WorkBuddy 部署</b>：在本机 WorkBuddy 上传「个护家清混剪方案_video-mix-studio.zip」，让它完成安装部署。<b>没有这一步，后面的切割和混剪都无法进行。</b></li>
+        <li><b>启动本机服务</b>：在本机 WorkBuddy 里说一句「启动混剪工作台」，或运行技能目录里的 <span class="code">webapp/start.sh</span>，保持窗口开着。</li>
+        <li><b>用 Chrome / Edge 打开本页</b>：首次会弹框让你填本机地址（默认 <span class="code">http://localhost:8765</span>），填一次以后自动记住。</li>
+      </ol>
+      <b>切割和混剪都要在 WorkBuddy 里选模型 / 触发：</b>你在网页上传原片、确认切点、选模型后，点对应的处理方式时，页面会提示你到本机 WorkBuddy 说一句「处理混剪任务」（评审类模型说「处理混剪评审信箱」），WorkBuddy 用好本机的额度和算力完成切割 / 混剪，页面会自动刷新结果。
+    </div>`;
+  }
+}
+async function createJob(mode) {
+  const j = await post('/api/jobs', { mode });
+  openJob(j.id);
+}
+
+/* ───────── 任务页 ───────── */
+function openJob(id) { location.hash = '#/job/' + id; }
+async function loadJob(id) { JOB = await api('/api/jobs/' + id); return JOB; }
+function stopPoll() { clearInterval(POLL); POLL = null; }
+
+async function viewJob(id) {
+  stopPoll();
+  await loadJob(id);
+  MODELS = await api('/api/models');
+  render();
+  POLL = setInterval(async () => {
+    try {
+      const prev = JOB.stage + JOB.progress;
+      await loadJob(id);
+      const busy = ['queued', 'splitting', 'recutting', 'mixing'].includes(JOB.stage);
+      if (busy) { patchBusy(); }
+      else if (prev !== JOB.stage + JOB.progress) render();
+      if (!busy && prev.startsWith('splitting') || !busy && prev.startsWith('mixing')) render();
+    } catch { }
+  }, 1500);
+}
+
+function render() {
+  if (!JOB) return;
+  const j = JOB;
+  const head = `<div class="row" style="margin-bottom:6px">
+      <button class="btn sm" id="back">← 返回首页</button>
+      <span class="muted">${j.mode === 'raw' ? '入口一 · 原片切割' : '入口二 · 已打包切片'}</span></div>`;
+  let body = '';
+  if (j.stage === 'error') body = viewError();
+  else if (j.mode === 'raw') body = viewRaw();
+  else body = viewPacked();
+  app.innerHTML = head + stepsBar(j) + body;
+  $('#back').onclick = viewHome;
+  bind();
+}
+
+function viewError() {
+  return `<div class="notice bad"><b>这一步没有成功</b><br>${esc(JOB.error)}
+    <div class="row" style="margin-top:10px"><button class="btn sm" id="retry">返回上一步</button></div></div>
+    ${logBox()}`;
+}
+const logBox = () => JOB.log && JOB.log.length ? `<div class="logbox">${esc(JOB.log.join('\n'))}</div>` : '';
+
+/* ───── 入口一 ───── */
+function viewRaw() {
+  const j = JOB, s = j.stage;
+  const nFiles = (j.files || []).length;
+  if (s === 'queued') return busyCard('已投递，等待 WorkBuddy',
+    '任务已交给本机 WorkBuddy。请打开 WorkBuddy 说一句「处理混剪任务」，它会完成切割。本页面会自动更新。',
+    `${nFiles} 条原片，切割约 ${fmtT(nFiles * 130 / 4 + 60)}（WorkBuddy 冷启动更久）；需先在 WorkBuddy 里触发`);
+  if (s === 'recutting') return busyCard('只重切片段', '识别结果不变，只按新切点重切片段 + 验证接缝',
+    `约 40 秒（一次重切全部改动过的原片）`);
+  if (s === 'splitting') return busyCard('正在自动切割', '识别换人点 → 校准刀口 → 切段 → 逐帧验证',
+    `${nFiles} 条原片，预计约 ${fmtT(nFiles * 130 / 4 + 60)}；实际随片长浮动`);
+  if (s === 'review') return viewReview();
+  if (s === 'ready' || s === 'mixing' || s === 'done') return viewMix();
+  const n = j.files.length;
+  return `
+  <div class="card">
+    <div class="card-h"><div><h2>① 上传原片</h2>
+      <p class="muted" style="margin:0">至少 2 条，建议 5 条以上（每段的可替换版本越多，能排出的成片越多）。</p></div></div>
+    ${uploader('原片')}
+  </div>
+  <div class="card">
+    <h2>② 确认这批素材的框架一致</h2>
+    <p class="muted">混剪是把「每条原片的第 A 段、第 B 段……」互相替换。如果各条原片的段落顺序不同，拼出来会前言不搭后语。</p>
+    <div class="framework">
+      <div class="fw good"><b>框架一致（可以用）</b>
+        <div class="seq"><span>开场痛点</span><span>产品介绍</span><span>成分卖点</span><span>试用号召</span></div>
+        <div class="seq"><span>开场痛点</span><span>产品介绍</span><span>成分卖点</span><span>试用号召</span></div>
+        <span class="hint">每条都是同样的段落顺序，只是换了人和说法。</span></div>
+      <div class="fw badc"><b>框架不一致（会不连贯）</b>
+        <div class="seq"><span>开场痛点</span><span>产品介绍</span><span>成分卖点</span><span>试用号召</span></div>
+        <div class="seq"><span>产品介绍</span><span>试用号召</span><span>开场痛点</span><span>成分卖点</span></div>
+        <span class="hint">顺序对不上，A 段互换后上下文会断掉。</span></div>
+    </div>
+    <label class="check ${j.framework_ack ? 'on' : ''}">
+      <input type="checkbox" id="ack" ${j.framework_ack ? 'checked' : ''} ${n ? '' : 'disabled'}>
+      <span><b>我确认：这批原片的素材框架基本一致</b><br>
+      <span class="hint">每条原片都是同样的段落顺序（开场 → 介绍 → 卖点 → 号召 …），只是换了人 / 换了说法。</span></span>
+    </label>
+    <details style="margin-top:14px"><summary class="muted" style="cursor:pointer">高级：我对切点有要求（可选）</summary>
+      <div class="form" style="margin-top:10px">
+        <label>必须保留的切点</label><input id="inc" placeholder="秒数，逗号分隔，例如 18.9, 45.5">
+        <label>不要的切点</label><input id="exc" placeholder="秒数，逗号分隔，例如 9.0, 64.2">
+      </div>
+      <p class="hint">第一次一般不用填。看过切割结果后，再来这里指定。</p>
+    </details>
+    <div class="row" style="margin-top:18px">
+      <button class="btn primary big" id="go-split" ${(n >= 2 && j.framework_ack) ? '' : 'disabled'}>开始自动切割</button>
+      <span class="hint">${n < 2 ? '先上传至少 2 条原片' : !j.framework_ack ? '请先勾选上面的确认' : `共 ${n} 条原片，预计 ${fmtT(n * 130 / 4 + 60)} 左右（视片长而定）`}</span>
+    </div>
+  </div>`;
+}
+
+function uploader(kind) {
+  const j = JOB;
+  return `<div class="drop" id="drop"><b>把${kind}拖到这里，或点击选择</b>
+      <span class="hint">支持 mp4 / mov 等，可多选；文件只保存在你自己的电脑上</span>
+      <input type="file" id="file" multiple accept="video/*,.mkv,.avi,.flv"></div>
+    <div class="files" id="files" ${j.files.length ? '' : 'style="display:none"'}>
+      ${j.files.map(f => `<div class="file"><span class="nm">${esc(f.name)}</span><span class="sz">${fmtSize(f.size)}</span>
+        <button class="x" data-del="${esc(f.name)}" title="删除">×</button></div>`).join('')}
+    </div>`;
+}
+
+function busyCard(title, sub, eta) {
+  return `<div class="card"><h2><span class="spin"></span>${esc(title)}</h2>
+    <p class="muted" style="margin:0">${esc(sub)}</p>
+    ${eta ? `<div class="notice info" style="margin:12px 0 4px"><b>预计耗时：</b>${esc(eta)}。页面显示「已用时间」和当前步骤，不用干等；处理完会自动进入下一步。</div>` : ''}
+    <div class="progress ind"><i></i></div>
+    <div class="row"><b id="busy-step">${esc(JOB.progress || '准备中')}</b><span class="grow"></span>
+      ${eta ? `<span class="hint" id="busy-elapsed">已用 0 秒</span>` : ''}
+      <button class="btn sm danger" id="cancel">取消</button></div>
+    <div class="logbox" id="busy-log">${esc((JOB.log || []).join('\n'))}</div>
+    <p class="hint">声纹识别会占用较多内存，期间请不要同时运行其他大型软件。</p></div>`;
+}
+function patchBusy() {
+  const a = $('#busy-step'); if (a) a.textContent = JOB.progress || '处理中';
+  const l = $('#busy-log'); if (l) { l.textContent = (JOB.log || []).join('\n'); l.scrollTop = l.scrollHeight; }
+  const m = $('#mix-prog'); if (m) renderMixProgress();
+  const e = $('#busy-elapsed'); if (e) {
+    const t0 = +(localStorage.getItem('mix_busy_start_' + JOB.id) || 0);
+    if (t0) e.textContent = '已用 ' + fmtT((Date.now() - t0) / 1000);
+  }
+}
+
+/* ───── 复核（确认闸门） ───── */
+/* 原片时间条：每一段一个色块，宽度按段长比例；切点是**可拖动的红色竖线**。
+   点色块 → 在完整原片里从该段起点播到终点（含前后切线）；
+   拖红线 → 直接改这一刀的位置，客户拖到哪就切到哪（不再自动校准）。*/
+function timelineHTML(it, jid) {
+  const total = it.duration || 1;
+  const bounds = [0, ...it.cuts, total];
+  const blocks = it.segments.map((s, i) => {
+    const a = bounds[i], e = bounds[i + 1], dur = e - a;
+    const pct = Math.max(0.5, (dur / total) * 100);
+    return `<button type="button" class="tl-block" data-i="${i}" data-code="${s.code}"
+        data-start="${a.toFixed(3)}" data-end="${e.toFixed(3)}"
+        style="width:${pct.toFixed(3)}%" title="${s.code} ${a.toFixed(1)}–${e.toFixed(1)}s">
+        <span class="tl-code">${s.code}</span>${dur >= 8 ? `<span class="tl-dur">${dur.toFixed(0)}s</span>` : ''}</button>`;
+  });
+  // 红色切点竖线：可拖动（pointer 事件在 wireTimelines 里绑）
+  const marks = it.cuts.map((c, i) => {
+    const l = Math.min(99.9, (+c / total) * 100);
+    return `<span class="tl-cut" data-i="${i}" style="left:${l.toFixed(3)}%" title="第${i + 1}刀 ${(+c).toFixed(2)}s · 左右拖动可改位置"><i>${i + 1}</i></span>`;
+  }).join('');
+  return `<div class="tl-bar" data-total="${total}">${blocks.join('')}${marks}</div>
+    <div class="tl-axis"><span>0s</span><span>${(total / 2).toFixed(0)}s</span><span>${total.toFixed(0)}s</span></div>
+    <div class="scrub">
+      <div class="scrub-cell"><canvas class="scrub-cv before" width="180" height="320"></canvas>
+        <b>刀口前一线</b><span class="scrub-t before">拖红线时显示</span></div>
+      <div class="scrub-cell"><canvas class="scrub-cv after" width="180" height="320"></canvas>
+        <b>刀口后一线</b><span class="scrub-t after">拖红线时显示</span></div>
+      <div class="scrub-hint"><b>拖红线时看这里</b><br>左右两格是刀口前 / 后的真实画面。边拖边看，确定你想要的切割点。</div>
+    </div>`;
+}
+
+function wireTimelines() {
+  document.querySelectorAll('.rev-item').forEach(item => {
+    const wrap = item.querySelector('.tl-wrap');
+    if (!wrap) return;
+    const name = item.getAttribute('data-src') || '';
+    const bar = wrap.querySelector('.tl-bar');
+    const video = wrap.querySelector('.srcvideo');
+    const cur = wrap.querySelector('.tl-cur');
+    const range = wrap.querySelector('.tl-range');
+    if (!bar || !video) return;
+    const total = +bar.dataset.total || 1;
+    const src = apiUrl(`/api/jobs/${JOB.id}/packed/${encodeURIComponent(name)}`);
+    const marks = [...bar.querySelectorAll('.tl-cut')];
+    const cuts = marks.map(h => +(h.style.left.replace('%', '')) / 100 * total);
+    let loaded = false;
+    let curRange = [0, total];   // 主播放器当前段区间，点色块时更新
+    const mainPlayer = wireSegPlayer(video, () => curRange, {
+      ready: cb => video.addEventListener('loadedmetadata', cb, { once: true }),
+      onEnd: () => { range.textContent = '已停在本段结尾（切线前）'; },
+    });
+
+    // ---- 擦洗预览：一个隐藏 video 逐帧 seek，画到「刀前/刀后」两个 canvas ----
+    const cvBefore = wrap.querySelector('.scrub-cv.before');
+    const cvAfter = wrap.querySelector('.scrub-cv.after');
+    const tBefore = wrap.querySelector('.scrub-t.before');
+    const tAfter = wrap.querySelector('.scrub-t.after');
+    const scrubV = document.createElement('video');
+    scrubV.preload = 'auto'; scrubV.muted = true; scrubV.playsInline = true;
+    let scrubReady = false, scrubBusy = false, scrubPending = null;
+    if (cvBefore && cvAfter) {
+      scrubV.addEventListener('loadeddata', () => { scrubReady = true; if (scrubPending != null) { const t = scrubPending; scrubPending = null; scrub(t); } });
+      scrubV.src = src; scrubV.load();
+    }
+    function paint(t, canvas) {
+      if (!canvas || scrubV.readyState < 2) return;
+      const ctx = canvas.getContext('2d');
+      const vw = scrubV.videoWidth, vh = scrubV.videoHeight;
+      if (!vw || !vh) return;
+      // 等比缩放到 canvas，居中留黑边
+      const scale = Math.min(canvas.width / vw, canvas.height / vh);
+      const w = vw * scale, h = vh * scale;
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(scrubV, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    }
+    function scrub(t) {
+      if (!cvBefore || !scrubReady) { scrubPending = t; return; }
+      if (scrubBusy) { scrubPending = t; return; }
+      scrubBusy = true;
+      const FRAME = 0.04;   // 一帧约 0.033s，取 0.04 刚好跨过切点
+      const seekTo = tt => new Promise(res => {
+        const done = () => { scrubV.removeEventListener('seeked', done); res(); };
+        scrubV.addEventListener('seeked', done);
+        try { scrubV.currentTime = Math.max(0, Math.min(total - 0.05, tt)); }
+        catch (_) { done(); }
+      });
+      (async () => {
+        await seekTo(t - FRAME); paint(t - FRAME, cvBefore);
+        tBefore.textContent = (t - FRAME).toFixed(2) + 's';
+        await seekTo(t + FRAME); paint(t + FRAME, cvAfter);
+        tAfter.textContent = (t + FRAME).toFixed(2) + 's';
+        scrubBusy = false;
+        if (scrubPending != null) { const n = scrubPending; scrubPending = null; scrub(n); }
+      })();
+    }
+
+    wrap.querySelectorAll('.tl-block').forEach(b => {
+      b.onclick = () => {
+        if (bar.dataset.dragging === '1') return;
+        const st = +b.dataset.start, e = +b.dataset.end;
+        curRange = [st, e];                 // 进度条区间锁到这一段
+        mainPlayer.refresh();
+        wrap.querySelectorAll('.tl-block').forEach(x => x.classList.remove('on'));
+        b.classList.add('on');
+        cur.textContent = `${b.dataset.code} · ${st.toFixed(1)}–${e.toFixed(1)}s`;
+        range.textContent = '只播这一段，进度条拖不出去；到切线自动停';
+        const play = () => mainPlayer.playFrom(st - 0.3);
+        if (!loaded) {
+          video.src = src; loaded = true;
+          video.addEventListener('loadedmetadata', play, { once: true });
+          video.load();
+        } else {
+          if (video.readyState > 0) play();
+          else video.addEventListener('loadedmetadata', play, { once: true });
+        }
+      };
+    });
+
+    // ---- 红线拖动改切点 ----
+    // 改动只登记到 PENDING_CUTS（跨原片暂存），不立即重切。
+    // 客户把每条原片都调好后，在页面顶部点一次「应用全部改动」，一次性重切所有原片。
+    const inputs = [...item.querySelectorAll('.cutedit input')];
+    let dirty = false;
+    const markChanged = () => {
+      PENDING_CUTS[name] = cuts.slice();
+      dirty = true;
+      if (typeof window.__refreshApplyBar === 'function') window.__refreshApplyBar();
+    };
+    // 兼容旧调用点：applyBtn() 仍返回一个按钮，但只标记改动、不再各自提交
+    const applyBtn = () => {
+      let btn = wrap.querySelector('.tl-apply');
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.className = 'btn tl-apply';
+        btn.style.marginTop = '10px';
+        btn.textContent = '这条已改动（统一在顶部应用）';
+        btn.disabled = true;
+        wrap.appendChild(btn);
+      }
+      return btn;
+    };
+    const redraw = () => {
+      const bounds = [0, ...cuts, total];
+      bar.querySelectorAll('.tl-block').forEach((b, i) => {
+        const a = bounds[i], e = bounds[i + 1], dur = e - a;
+        b.style.width = (dur / total * 100).toFixed(3) + '%';
+        b.dataset.start = a.toFixed(3); b.dataset.end = e.toFixed(3);
+        b.title = `${b.dataset.code} ${a.toFixed(1)}–${e.toFixed(1)}s`;
+        const dl = b.querySelector('.tl-dur');
+        if (dl) dl.textContent = dur.toFixed(0) + 's';
+      });
+      marks.forEach((h, i) => {
+        h.style.left = (cuts[i] / total * 100).toFixed(3) + '%';
+        h.title = `第${i + 1}刀 ${cuts[i].toFixed(2)}s · 左右拖动可改位置`;
+      });
+      inputs.forEach((inp, i) => { inp.value = cuts[i].toFixed(2); });
+    };
+    // 下方"各段片段"：每段一个区间锁定播放器（进度条只在自己段内走）。
+    // segRange[i] 是该段的 [start,end]，红线拖动后由 syncSegments 一并更新。
+    const segVids = [...item.querySelectorAll('.segvid')];
+    const segBase = apiUrl(`/api/jobs/${JOB.id}/packed/${encodeURIComponent(name)}`);
+    const segRange = segVids.map((v, i) => {
+      const m = (v.getAttribute('src') || '').match(/#t=([\d.]+),([\d.]+)/);
+      return m ? [+m[1], +m[2]] : [0, total];
+    });
+    const segPlayers = segVids.map((v, i) => wireSegPlayer(v, () => segRange[i]));
+    const syncSegments = () => {
+      const bounds = [0, ...cuts, total];
+      segVids.forEach((v, i) => {
+        const a = bounds[i], b = bounds[i + 1];
+        if (a == null || b == null) return;
+        segRange[i] = [a, b];
+        const want = `${segBase}#t=${a.toFixed(3)},${b.toFixed(3)}`;
+        if (v.getAttribute('src') !== want) { v.src = want; v.load(); }
+        const cap = v.parentElement.querySelector('.segcap');
+        if (cap) cap.textContent = `${a.toFixed(1)}–${b.toFixed(1)}s · ${(b - a).toFixed(1)}s`;
+        segPlayers[i].refresh();
+      });
+    };
+    marks.forEach((h, i) => {
+      h.addEventListener('pointerdown', e => {
+        e.preventDefault(); e.stopPropagation();
+        bar.dataset.dragging = '1';
+        h.classList.add('drag');
+        try { h.setPointerCapture(e.pointerId); } catch (_) {}
+        range.textContent = '正在拖动…（看上方刀前/刀后画面）';
+        scrub(cuts[i]);   // 一按下就显示当前切点两侧画面
+      });
+      h.addEventListener('pointermove', e => {
+        if (bar.dataset.dragging !== '1') return;
+        const rect = bar.getBoundingClientRect();
+        let t = (e.clientX - rect.left) / rect.width * total;
+        const lo = i === 0 ? 0.5 : cuts[i - 1] + 0.5;
+        const hi = i === cuts.length - 1 ? total - 0.5 : cuts[i + 1] - 0.5;
+        t = Math.max(lo, Math.min(hi, t));
+        cuts[i] = Math.round(t * 100) / 100;
+        cur.textContent = `第${i + 1}刀 → ${cuts[i].toFixed(2)}s`;
+        redraw();
+        scrub(cuts[i]);   // 边拖边刷新刀口两侧画面
+        markChanged();    // 暂存改动，统一在顶部应用
+      });
+      const endDrag = e => {
+        if (bar.dataset.dragging !== '1') return;
+        try { h.releasePointerCapture(e.pointerId); } catch (_) {}
+        h.classList.remove('drag');
+        bar.dataset.dragging = '0';
+        setTimeout(() => { bar.dataset.dragging = ''; }, 150);
+        if (dirty) {
+          syncSegments();   // 松手即让下方各段片段一起按新切点更新
+          range.textContent = '已暂存改动，各段片段已同步；所有原片调好后，在页面顶部一次性应用';
+        }
+      };
+      h.addEventListener('pointerup', endDrag);
+      h.addEventListener('pointercancel', endDrag);
+    });
+    inputs.forEach((inp, i) => {
+      inp.addEventListener('change', () => {
+        const v = +inp.value;
+        if (!isFinite(v)) return;
+        const lo = i === 0 ? 0.5 : cuts[i - 1] + 0.5;
+        const hi = i === cuts.length - 1 ? total - 0.5 : cuts[i + 1] - 0.5;
+        cuts[i] = Math.max(lo, Math.min(hi, Math.round(v * 100) / 100));
+        redraw(); applyBtn(); markChanged();
+        syncSegments();
+        range.textContent = '已暂存改动，各段片段已同步；所有原片调好后，在页面顶部一次性应用';
+      });
+    });
+  });
+}
+
+async function viewReviewLoad() {
+  const d = await api(`/api/jobs/${JOB.id}/review`);
+  const box = $('#review-body'); if (!box) return;
+  const jid = JOB.id;
+  box.innerHTML = d.items.map(it => `
+    <div class="rev-item" data-src="${esc(it.name)}">
+      <div class="rev-h"><b>${esc(it.name)}</b><span class="muted">${it.cuts.length} 刀 → ${it.segments.length} 段 · 原片 ${(it.duration || 0).toFixed(1)}s</span></div>
+      <div class="tl-wrap">
+        <div class="tl-title"><b>原片时间条</b><span class="hint">点任意一段，在完整原片里播放这一段——到切线会自动停，用来确认切点落在换人 / 话说完的地方</span></div>
+        ${timelineHTML(it, jid)}
+        <div class="tl-player">
+          <video class="srcvideo" preload="metadata" playsinline></video>
+          <div class="tl-info"><span class="hint">当前：<b class="tl-cur">— 点上方色块开始 —</b></span><span class="hint tl-range"></span></div>
+        </div>
+      </div>
+      <div class="cutedit"><span class="hint" style="align-self:center">切点(秒)：</span>
+        ${it.cuts.map((c, i) => `<span class="c">第${i + 1}刀 <input data-n="${esc(it.name)}" data-i="${i + 1}" value="${(+c).toFixed(2)}">
+          <button class="btn sm" data-save="1" style="padding:1px 8px">改</button></span>`).join('')}</div>
+      <div class="tl-detail">
+        <div class="tl-title" style="padding:12px 16px 6px"><b>各段片段</b><span class="hint">拖动上方红线调整切点后，这里的画面会跟着一起变；点某段可播放该段完整内容</span></div>
+        <div class="segs">${it.segments.map((s, si) => `
+          <div class="seg"><video class="segvid" data-segidx="${si}" preload="metadata" playsinline
+              src="${apiUrl(`/api/jobs/${jid}/packed/${encodeURIComponent(it.name)}#t=${s.start.toFixed(3)},${s.end.toFixed(3)}`)}"></video>
+            <div class="cap"><b>${s.code}</b><span class="segcap">${s.start.toFixed(1)}–${s.end.toFixed(1)}s · ${s.dur.toFixed(1)}s</span></div></div>`).join('')}</div>
+      </div>
+    </div>`).join('');
+  wireTimelines();
+  $('#rev-meta').innerHTML = `用时 ${fmtT(d.seconds || 0)}` +
+    (d.verify_ok === false ? ' · <span style="color:var(--bad)">接缝验证发现问题，请重点看下方各段片段</span>' : ' · 接缝验证全部通过');
+  if (d.dropped && d.dropped.length)
+    $('#rev-warn').innerHTML = `<div class="notice warn"><b>这些原片的段数和大多数不一样，已先排除：</b>${d.dropped.map(esc).join('、')}<br>
+      如果你确认它们框架一致，可以点「重新切割」，在高级选项里指定切点。</div>`;
+  box.querySelectorAll('[data-save]').forEach(b => b.onclick = guard(async () => {
+    const inp = b.previousElementSibling;
+    const item = b.closest('.rev-item');
+    const cur = [...item.querySelectorAll('.cutedit input')].map(x => +x.value);
+    await post(`/api/jobs/${JOB.id}/drag-cuts`, { cuts: { [inp.dataset.n]: cur } });
+    toast('已提交，正在按新切点重切…'); await loadJob(JOB.id); render();
+  }));
+}
+function viewReview() {
+  PENDING_CUTS = {};   // 进入确认页先清空暂存
+  setTimeout(() => { viewReviewLoad(); refreshApplyBar(); }, 0);
+  return `
+  <div class="card">
+    <div class="card-h"><div><h2>确认切割效果</h2>
+      <p class="muted" style="margin:0">在<b>原片时间条</b>上点每段播放确认；切点不对就<b>直接拖红线</b>调整。<b>确认之后才能开始混剪。</b></p></div>
+      <span class="hint" id="rev-meta"></span></div>
+    <div class="notice info"><b>怎么用：</b><ul>
+      <li><b>点色块</b>＝播放确认。点任意一块，播放器<b>只播这一段</b>：进度条锁在本段内、拖不出去，到切线自动停——看切点是不是落在换人 / 话说完的地方。</li>
+      <li><b>拖红线</b>＝改切点。红色竖线是切点，<b>用鼠标左右拖动</b>就能挪位置（不用填小数秒数）。边拖边看刀口前 / 后的画面，松手后下方各段片段会跟着一起变。</li>
+      <li><b>先把所有原片都调好</b>，再在下方点一次「应用全部改动」——一次重切所有原片，不用每条都等一遍。下方已<b>展开全部片段</b>，可直接播放确认。</li></ul></div>
+    <div id="apply-bar" class="apply-bar">
+      <span id="apply-info" class="hint">还没有改动切点。拖动任意原片的红线后可在这里统一应用。</span>
+      <button class="btn primary" id="apply-all" disabled>应用全部改动</button>
+      <button class="btn sm" id="apply-undo" style="display:none">撤销未应用的改动</button>
+    </div>
+    <div id="rev-warn"></div>
+  </div>
+  <div id="review-body"><p class="muted"><span class="spin"></span>加载中…</p></div>
+  <div class="card">
+    <label class="check" id="ck-wrap"><input type="checkbox" id="ck-ok">
+      <span><b>我已逐段播放确认，切割效果没有问题</b><br>
+      <span class="hint" id="confirm-hint">确认后进入混剪；如果想重切，需要新建任务。</span></span></label>
+    <div class="row" style="margin-top:12px">
+      <button class="btn primary big" id="do-confirm" disabled>确认，进入混剪</button>
+      <button class="btn" id="resplit">重新切割（调整参数）</button></div>
+  </div>`;
+}
+
+/* 顶部统一应用条：显示暂存了几条原片的改动，一次提交所有原片。 */
+function refreshApplyBar() {
+  const bar = $('#apply-bar'); if (!bar) return;
+  const n = Object.keys(PENDING_CUTS).length;
+  const names = Object.keys(PENDING_CUTS);
+  $('#apply-info').innerHTML = n
+    ? `已暂存 <b>${n}</b> 条原片的切点改动：${names.map(esc).join('、')}。确认都调好后，点右侧一次应用（约 40 秒，只重切片段）。`
+    : '还没有改动切点。拖动任意原片的红线后可在这里统一应用。';
+  const btn = $('#apply-all'); if (btn) btn.disabled = n === 0;
+  const undo = $('#apply-undo'); if (undo) undo.style.display = n ? '' : 'none';
+  const hint = $('#confirm-hint');
+  if (hint) hint.textContent = n
+    ? `注意：还有 ${n} 条原片的切点改动没应用。请先点「应用全部改动」，再确认。`
+    : '确认后进入混剪；如果想重切，需要新建任务。';
+}
+window.__refreshApplyBar = refreshApplyBar;
+
+/* ───── 入口二 ───── */
+function viewPacked() {
+  const j = JOB, s = j.stage;
+  if (s === 'queued') return busyCard('已投递，等待 WorkBuddy',
+    '混剪任务已交给本机 WorkBuddy。请打开 WorkBuddy 说一句「处理混剪任务」。本页面会自动更新。');
+  if (s === 'ready' || s === 'mixing' || s === 'done') return viewMix();
+  const pc = j.packed_check;
+  return `
+  <div class="card"><h2>① 打包指引</h2>
+    <p class="muted">把原片按<b>同样的段落</b>切好，每个片段用「段位字母 + 版本号」命名后上传。</p>
+    <ol class="guide">
+      <li><h3>先定好段落</h3><p class="muted" style="margin:0">所有原片用同一套段落，比如 A=开场痛点、B=产品介绍、C=成分卖点、D=试用号召。建议段数 5–10 个，每段最好 10 秒以上。</p></li>
+      <li><h3>每条原片按段落切开，并命名</h3>
+        <p class="muted" style="margin:0 0 8px">文件名 = <b>段位字母</b> + <b>第几条原片</b>。第 1 条原片的 4 段就是：</p>
+        <div class="tree">原片 1 → <b>A1.mp4</b>　<b>B1.mp4</b>　<b>C1.mp4</b>　<b>D1.mp4</b><br>
+        原片 2 → <b>A2.mp4</b>　<b>B2.mp4</b>　<b>C2.mp4</b>　<b>D2.mp4</b><br>
+        原片 3 → <b>A3.mp4</b>　<b>B3.mp4</b>　<b>C3.mp4</b>　<b>D3.mp4</b></div></li>
+      <li><h3>检查三件事</h3>
+        <p class="muted" style="margin:0">① 同一个字母的片段是<b>同一个位置</b>的内容（所有 A 都是开场，所有 B 都是介绍）；② 切点落在<b>话说完</b>的地方；③ <span style="color:var(--bad);font-weight:600">每个原片的片段间请勿重叠，否则影响混剪素材去重率。</span></p></li>
+      <li style="padding-bottom:0"><h3>一次性拖进下面上传</h3>
+        <p class="muted" style="margin:0">不用建文件夹，全部文件一起选就行。上传完点「开始体检」。</p></li>
+    </ol>
+  </div>
+  <div class="card"><h2>② 上传切片</h2>${uploader('切片')}
+    <div class="row" style="margin-top:16px"><button class="btn primary big" id="do-check" ${j.files.length ? '' : 'disabled'}>开始体检</button>
+      <span class="hint">已上传 ${j.files.length} 个文件</span></div></div>
+  ${pc ? packedResult(pc) : ''}`;
+}
+function packedResult(pc) {
+  const g = Object.entries(pc.groups || {}).map(([k, v]) => `<span class="badge">${k}：${v} 个版本 · 平均 ${pc.seg_seconds[k]} 秒</span>`).join(' ');
+  return `<div class="card"><h2>③ 体检结果</h2>
+    ${pc.ok ? `<div class="notice ok"><b>通过</b>，可以进入混剪。</div>` : `<div class="notice bad"><b>有问题需要先处理</b><ul>${pc.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>
+      <div class="hint" style="margin-top:6px">处理后重新上传，再点「开始体检」。</div></div>`}
+    ${pc.warnings.length ? `<div class="notice warn"><b>提醒</b><ul>${pc.warnings.map(p => `<li>${esc(p)}</li>`).join('')}</ul></div>` : ''}
+    <div class="row">${g}</div>
+    ${pc.ok ? `<div class="row" style="margin-top:14px"><button class="btn primary big" id="to-mix">进入混剪 →</button></div>` : ''}</div>`;
+}
+
+/* ───── 混剪（两入口共用） ───── */
+function viewMix() {
+  const j = JOB;
+  if (j.stage === 'queued') return busyCard('已投递，等待 WorkBuddy',
+    '混剪任务已交给本机 WorkBuddy。请打开 WorkBuddy 说一句「处理混剪任务」。本页面会自动更新。');
+  if (j.stage === 'mixing') return busyMix();
+  if (j.stage === 'done') { setTimeout(loadOutputs, 0); return doneView(); }
+  const a = j.assess, mx = j.mix || {};
+  return `
+  <div class="card"><div class="card-h"><div><h2>选择模型</h2>
+    <p class="muted" style="margin:0">模型负责分析各段衔接并给出建议；拼接和去重由本地规则保证，模型不会改动成片。</p></div>
+    <button class="btn sm" id="open-settings">管理模型 / 填 API</button></div>
+    <div class="models">${MODELS.map(m => `
+      <div class="model ${SEL_MODEL === m.id ? 'sel' : ''} ${m.configured ? '' : 'dis'}" data-model="${esc(m.id)}">
+        <div class="t"><b>${esc(m.name)}</b><span class="badge ${m.configured ? 'ok' : 'warn'}">${m.kind === 'local' ? '本地' : m.kind === 'workbuddy' ? (m.configured ? '已就绪' : '未启用') : m.configured ? '已配置' : '缺 API Key'}</span></div>
+        <p class="hint" style="margin:6px 0 0">${esc(m.desc)}${m.model ? `<br>模型：${esc(m.model)}` : ''}</p></div>`).join('')}</div>
+    ${SEL_MODEL === 'workbuddy' ? '<div class="notice info" style="margin-top:10px"><b>WorkBuddy 评审是异步的：</b>点开始后先用规则引擎正常出片，评审请求投递到本机 WorkBuddy，等它处理完（自动化每小时一次，或手动在 WorkBuddy 里说「处理混剪评审信箱」立即处理），意见会回填到结果页。<b>不需要填任何 API Key，用 WorkBuddy 自己的额度。</b></div>' : ''}
+    ${MODELS.length <= 2 ? '<p class="hint" style="margin-top:10px">想要同步的大模型评审？点右上「管理模型 / 填 API」添加自己的接口。没有也能用，内置规则引擎已足够出片。</p>' : ''}
+  </div>
+  <div class="card"><h2>要出多少条</h2>
+    <div class="form" style="max-width:520px">
+      <label>目标条数</label><input type="number" id="target" min="1" max="3000" value="${mx.target || (a && a.target) || 50}">
+      <label>平台去重要求</label><select id="dedupe"><option value="40">40%（平台底线）</option><option value="50">50%</option><option value="60">60%</option></select>
+      <label>拼接方式</label><select id="mode"><option value="cut">硬切（快，推荐）</option><option value="fade">叠化（慢约 8 倍）</option></select>
+    </div>
+    <div class="row" style="margin-top:14px"><button class="btn" id="do-assess">先评估能出多少条</button>
+      <span class="hint">评估不会出片，几秒钟</span></div>
+    <div id="assess-out">${a ? assessView(a) : ''}</div>
+  </div>
+  <div class="card" style="position:sticky;bottom:12px;box-shadow:0 -6px 18px rgba(16,24,40,.08)">
+    <div class="row"><button class="btn primary big" id="do-mix" ${a && a.status !== 'fix_first' ? '' : 'disabled'}>开始混剪</button>
+      <label class="row" style="gap:6px"><input type="checkbox" id="sample" checked> 先只出 3 条样片看效果</label>
+      <span class="hint">${a ? '' : '请先点「先评估」'}</span></div></div>`;
+}
+function assessView(a) {
+  const st = { ready: ['ok', '数量充足'], ready_tight: ['warn', '刚好够'], need_more: ['warn', '不够，需要补素材'], fix_first: ['bad', '需要先修复'] }[a.status] || ['warn', a.status];
+  return `<div class="sep"></div>
+    <div class="kpis">
+      <div class="kpi"><div class="n">${a.segments}</div><div class="l">段位数</div></div>
+      <div class="kpi"><div class="n">${a.count_recommended}</div><div class="l">推荐口径可出（条）</div></div>
+      <div class="kpi"><div class="n">${a.count_floor}</div><div class="l">平台底线可出（条）</div></div>
+      <div class="kpi"><div class="n">${Math.min(...a.versions)}–${Math.max(...a.versions)}</div><div class="l">每段版本数</div></div></div>
+    ${a.dedupe_note ? `<div class="notice info" style="margin-top:12px"><b>${a.dedupe}% 去重怎么算：</b>${esc(a.dedupe_note)}</div>` : ''}
+    <div class="notice ${st[0]}" style="margin-top:12px"><b>${st[1]}</b>（目标 ${a.target} 条）
+      ${a.advice.length ? `<ul>${a.advice.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>
+    ${a.blockers.length ? `<div class="notice bad"><b>必须先修复</b><ul>${a.blockers.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    ${a.warnings.length ? `<div class="notice warn"><ul style="margin:0">${a.warnings.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    ${(a.count_recommended < a.target && a.count_floor >= a.target) ? `<label class="check" id="floor-wrap" style="margin-top:10px">
+      <input type="checkbox" id="allow-floor"><span><b>允许降到平台底线口径</b>（推荐口径只能出 ${a.count_recommended} 条，底线口径能出满 ${a.target} 条）<br>
+      <span class="hint">底线口径下两条成片之间相同画面更多，平台判重的余量小。不勾选就只出推荐口径能排的条数。</span></span></label>` : ''}
+    ${a.structure_tips.length ? `<div class="notice info"><b>段落调整建议</b><ul>${a.structure_tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}`;
+}
+function busyMix() {
+  return `<div class="card"><h2><span class="spin"></span>正在混剪</h2>
+    <p class="muted" style="margin:0">模型评审 → 生成清单 → 拼接出片</p>
+    <div id="mix-prog"></div>
+    <div class="row" style="margin-top:6px"><span class="grow"></span><button class="btn sm danger" id="cancel">取消</button></div>
+    <div class="logbox" id="busy-log">${esc((JOB.log || []).join('\n'))}</div></div>`;
+}
+function renderMixProgress() {
+  const m = JOB.mix || {}, el = $('#mix-prog'); if (!el) return;
+  const pct = m.total ? Math.round(100 * (m.done || 0) / m.total) : 0;
+  el.innerHTML = `<div class="progress ${m.total ? '' : 'ind'}"><i style="width:${m.total ? pct : 35}%"></i></div>
+    <b>${esc(JOB.progress || '处理中')}</b>${m.total ? ` · ${pct}%` : ''}`;
+}
+function doneView() {
+  const m = JOB.mix || {};
+  return `<div class="card"><div class="card-h"><div><h2>混剪完成</h2>
+    <p class="muted" style="margin:0">共 ${m.done || 0} 条${m.used_model && m.used_model !== 'rules' ? ' · 已用模型评审' : ' · 内置规则引擎'}</p></div>
+    <div class="row"><a class="btn" href="${apiUrl(`/api/jobs/${JOB.id}/manifest`)}">下载清单</a>
+    <a class="btn primary" href="${apiUrl(`/api/jobs/${JOB.id}/download`)}">打包下载全部</a></div></div>
+    ${m.llm_error ? `<div class="notice warn">所选模型调用失败（${esc(m.llm_error)}），已自动改用内置规则引擎，成片不受影响。</div>` : ''}
+    ${m.advice ? `<div class="notice info"><b>模型评审意见</b><div style="white-space:pre-wrap;margin-top:6px">${esc(m.advice)}</div></div>` : ''}
+    ${m.limit ? `<div class="notice info"><b>这是样片。</b>满意的话，回到上一步取消勾选「先只出 3 条」，再点开始混剪出全部。
+      <div class="row" style="margin-top:8px"><button class="btn primary sm" id="again">继续出全部</button></div></div>` : ''}
+    <div class="outgrid" id="outgrid"><p class="muted">加载中…</p></div>
+    <div class="notice info" style="margin-top:14px"><b>这批片段还能反复用。</b>想再出一版（换条数 / 换去重口径 / 换模型），点下面按钮回到混剪页，<b>不用重新上传、不用重新切割</b>。
+      <div class="row" style="margin-top:8px"><button class="btn" id="reuse">用这批片段重新混剪 →</button></div>
+      <span class="hint" style="display:block;margin-top:6px">前提：本机的工作数据目录要保留。请不要删除它，否则历史片段找不回来。</span></div>
+    <p class="hint" style="margin-top:12px">投放前建议挑 3–5 条用平台自己的去重检测试一次。</p></div>`;
+}
+async function loadOutputs() {
+  const g = $('#outgrid'); if (!g) return;
+  const list = await api(`/api/jobs/${JOB.id}/outputs`);
+  g.innerHTML = list.slice(0, 60).map(f => `<div class="out"><video preload="none" controls playsinline src="${apiUrl(`/api/jobs/${JOB.id}/output/${f.name}`)}"></video>
+    <div class="cap"><b>${f.name.replace('.mp4', '')}</b><a href="${apiUrl(`/api/jobs/${JOB.id}/output/${f.name}?dl=1`)}">下载</a></div></div>`).join('') +
+    (list.length > 60 ? `<p class="hint" style="grid-column:1/-1">仅预览前 60 条，全部请点「打包下载全部」（共 ${list.length} 条）。</p>` : '');
+}
+
+/* ───────── 事件绑定 ───────── */
+function bind() {
+  const j = JOB;
+  const on = (id, fn) => { const e = $(id); if (e) e.onclick = guard(fn); };
+  on('#retry', async () => { await post(`/api/jobs/${j.id}/cancel`); await loadJob(j.id); render(); });
+  on('#cancel', async () => { await post(`/api/jobs/${j.id}/cancel`); await loadJob(j.id); render(); });
+
+  // 上传
+  const drop = $('#drop'), file = $('#file');
+  if (drop) {
+    drop.onclick = () => file.click();
+    drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+    drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); upload([...e.dataTransfer.files]); };
+    file.onchange = () => upload([...file.files]);
+  }
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = guard(async () => {
+    await api(`/api/jobs/${j.id}/file/${encodeURIComponent(b.dataset.del)}`, { method: 'DELETE' });
+    await loadJob(j.id); render();
+  }));
+
+  const ack = $('#ack');
+  if (ack) ack.onchange = guard(async () => {
+    if (ack.checked) await post(`/api/jobs/${j.id}/ack`, { same_framework: true });
+    else JOB.framework_ack = false;
+    await loadJob(j.id); render();
+  });
+  on('#go-split', async () => {
+    localStorage.setItem('mix_busy_start_' + j.id, String(Date.now()));   // 已用时计时起点
+    await post(`/api/jobs/${j.id}/split`, { include: ($('#inc') || {}).value || '', exclude: ($('#exc') || {}).value || '' });
+    await loadJob(j.id); render();
+  });
+
+  // 统一应用所有暂存的切点改动（后端 drag_cuts 本来就支持一次传多条原片）
+  on('#apply-all', async () => {
+    const n = Object.keys(PENDING_CUTS).length;
+    if (!n) return;
+    await post(`/api/jobs/${j.id}/drag-cuts`, { cuts: PENDING_CUTS });
+    PENDING_CUTS = {};
+    toast(`已一次应用 ${n} 条原片的改动，正在重切（约 40 秒）`);
+    await loadJob(j.id); render();
+  });
+  on('#apply-undo', async () => {
+    PENDING_CUTS = {};
+    toast('已撤销未应用的改动');
+    render();   // 重新拉取原始切点渲染
+  });
+
+  // 确认闸门
+  const ck = $('#ck-ok');
+  if (ck) ck.onchange = () => { $('#do-confirm').disabled = !ck.checked; $('#ck-wrap').classList.toggle('on', ck.checked); };
+  on('#do-confirm', async () => {
+    if (Object.keys(PENDING_CUTS).length) { toast('还有没应用的切点改动，请先点「应用全部改动」', true); return; }
+    await post(`/api/jobs/${j.id}/confirm`); await loadJob(j.id); render(); toast('已确认，可以开始混剪');
+  });
+  on('#resplit', async () => { await post(`/api/jobs/${j.id}/cancel`); JOB.stage = 'created'; JOB.framework_ack = true; render(); });
+
+  on('#do-check', async () => { await post(`/api/jobs/${j.id}/check-packed`); await loadJob(j.id); render(); });
+  on('#to-mix', async () => { await loadJob(j.id); render(); });
+
+  // 混剪
+  document.querySelectorAll('[data-model]').forEach(el => el.onclick = () => {
+    const m = MODELS.find(x => x.id === el.dataset.model);
+    if (!m.configured) {
+      toast(m.kind === 'workbuddy'
+        ? '信箱未启用：请先在本机 WorkBuddy 里启用「混剪评审信箱」自动化，或点「管理模型」看说明'
+        : '这个模型还没有填 API Key，请先点右上「管理模型 / 填 API」', true);
+      return;
+    }
+    SEL_MODEL = m.id; render();   // 重渲染，显示/隐藏 WorkBuddy 异步说明
+  });
+  on('#open-settings', async () => openSettings());
+  on('#do-assess', async () => {
+    const b = $('#do-assess'); b.disabled = true; b.textContent = '评估中…';
+    try { await post(`/api/jobs/${j.id}/assess`, { target: +$('#target').value, dedupe: +$('#dedupe').value }); }
+    finally { await loadJob(j.id); const keep = { t: $('#target').value, d: $('#dedupe').value, m: $('#mode').value }; render();
+      $('#target').value = keep.t; $('#dedupe').value = keep.d; $('#mode').value = keep.m; }
+  });
+  on('#do-mix', async () => {
+    const t = +$('#target').value;
+    await post(`/api/jobs/${j.id}/mix`, { target: t, dedupe: +$('#dedupe').value, model: SEL_MODEL, mode: $('#mode').value, limit: $('#sample').checked ? 3 : 0, allow_floor: !!($('#allow-floor') && $('#allow-floor').checked) });
+    await loadJob(j.id); render();
+  });
+  on('#again', async () => {
+    const m = j.mix;
+    await post(`/api/jobs/${j.id}/mix`, { target: m.target, dedupe: m.dedupe, model: m.model, mode: m.mode, limit: 0, allow_floor: !!m.allow_floor });
+    await loadJob(j.id); render();
+  });
+  on('#reuse', async () => {
+    await post(`/api/jobs/${j.id}/reuse`);
+    await loadJob(j.id); render(); toast('已回到混剪页，片段直接复用，没有重新切割');
+  });
+  const af = $('#allow-floor'); if (af) af.onchange = () => $('#floor-wrap').classList.toggle('on', af.checked);
+  if (j.stage === 'mixing') renderMixProgress();
+}
+
+async function upload(files) {
+  const j = JOB; if (!files.length) return;
+  const box = $('#files'); box.style.display = '';
+  for (const f of files) {
+    const row = document.createElement('div'); row.className = 'file';
+    row.innerHTML = `<span class="nm">${esc(f.name)}</span><span class="sz">${fmtSize(f.size)}</span><div class="bar"><i></i></div>`;
+    box.appendChild(row);
+    try {
+      await new Promise((ok, no) => {
+        const x = new XMLHttpRequest(); x.open('POST', apiUrl(`/api/jobs/${j.id}/upload`));
+        x.setRequestHeader('X-Filename', encodeURIComponent(f.name));
+        x.upload.onprogress = e => { if (e.lengthComputable) row.querySelector('i').style.width = (100 * e.loaded / e.total) + '%'; };
+        x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch { } x.status < 300 ? ok() : no(new Error(r.error || '上传失败')); };
+        x.onerror = () => no(new Error('网络中断'));
+        x.send(f);
+      });
+    } catch (e) { toast(f.name + '：' + e.message, true); row.remove(); }
+  }
+  await loadJob(j.id); render();
+}
+
+/* ───────── 抽屉：模型设置 / 历史 ───────── */
+const drawer = $('#drawer');
+function closeDrawer() { drawer.classList.add('hidden'); }
+async function openSettings() {
+  MODELS = await api('/api/models');
+  const api_ = MODELS.filter(m => m.kind === 'api');
+  const wb = MODELS.find(m => m.kind === 'workbuddy');
+  const mb = await api('/api/mailbox');
+  drawer.classList.remove('hidden');
+  drawer.innerHTML = `<div class="row"><h2 class="grow">模型设置</h2><button class="btn sm" id="dx">关闭</button></div>
+    <div class="card tight">
+      <div class="row"><b class="grow">WorkBuddy（本机额度，不用 API Key）</b>
+        <span class="badge ${wb && wb.configured ? 'ok' : 'warn'}">${wb && wb.configured ? '信箱已就绪' : '信箱未启用'}</span></div>
+      <p class="hint" style="margin:8px 0 0">评审请求写进 <span class="code">${esc(mb.inbox)}</span>，由本机 WorkBuddy 自动化读取、用它自己的额度评审、结果写回。<b>异步</b>——出片不等评审，意见稍后回填结果页。</p>
+      <p class="hint" style="margin:8px 0 0"><b>在本机 WorkBuddy 里说这句话即可立即启用：</b><br>
+        <span class="code" id="wb-cmd">请在本机建一个每小时运行的自动化，处理 ${esc(mb.inbox)} 里的 *.json 评审任务：按任务里的 system 要求，结合 user 的素材信息写 300 字内中文评审，结果（JSON：{"advice":"..."}）写到 ${esc(mb.outbox)}/&lt;任务id&gt;.json，原任务移到 done/，并更新 heartbeat.json。</span></p>
+      <p class="hint" style="margin:8px 0 0">自动化每小时跑一次；想马上处理，在 WorkBuddy 对话里说「处理混剪评审信箱」。最近心跳：${esc(mb.heartbeat || '无')}。</p>
+    </div>
+    <div class="sep"></div>
+    <p class="muted">另外也可以用自己的 API（OpenAI 兼容接口）。Key 只保存在这台电脑，不会上传、也不会显示在页面上。</p>
+    ${api_.length ? api_.map(m => `<div class="card tight"><div class="row"><b class="grow">${esc(m.name)}</b>
+      <span class="badge ${m.configured ? 'ok' : 'warn'}">${m.configured ? '已配置' : '缺 Key'}</span></div>
+      <div class="hint">${esc(m.base_url)} · ${esc(m.model)}</div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-test="${esc(m.id)}">测试连通</button>
+      <button class="btn sm danger" data-rm="${esc(m.id)}">删除</button><span class="hint" id="t-${esc(m.id)}"></span></div></div>`).join('') : '<p class="hint">还没有添加模型。</p>'}
+    <div class="sep"></div><h3>添加模型</h3>
+    <div class="form" style="margin-top:10px">
+      <label>显示名称</label><input id="p-name" placeholder="例如 MiniMax / DeepSeek">
+      <label>接口地址</label><input id="p-url" placeholder="https://api.xxx.com/v1">
+      <label>模型名</label><input id="p-model" placeholder="例如 MiniMax-M2">
+      <label>API Key</label><input id="p-key" type="password" placeholder="sk-…" autocomplete="off"></div>
+    <p class="hint">接口地址填到 <span class="code">/v1</span> 为止，系统会自动补 <span class="code">/chat/completions</span>。</p>
+    <div class="row" style="margin-top:8px"><button class="btn primary" id="p-save">保存</button></div>`;
+  $('#dx').onclick = closeDrawer;
+  $('#p-save').onclick = guard(async () => {
+    await post('/api/providers', { name: $('#p-name').value, base_url: $('#p-url').value, model: $('#p-model').value, api_key: $('#p-key').value });
+    toast('已保存'); MODELS = await api('/api/models'); openSettings(); if (JOB) render();
+  });
+  drawer.querySelectorAll('[data-test]').forEach(b => b.onclick = guard(async () => {
+    const t = $('#t-' + b.dataset.test); t.textContent = '测试中…';
+    const r = await post(`/api/providers/${b.dataset.test}/test`);
+    t.textContent = r.ok ? `连通（${r.seconds} 秒）` : '失败：' + r.error; t.style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
+  }));
+  drawer.querySelectorAll('[data-rm]').forEach(b => b.onclick = guard(async () => {
+    await api('/api/providers/' + b.dataset.rm, { method: 'DELETE' });
+    MODELS = await api('/api/models'); if (!MODELS.find(m => m.id === SEL_MODEL)) SEL_MODEL = 'rules';
+    openSettings(); if (JOB) render();
+  }));
+}
+async function openHistory() {
+  const jobs = await api('/api/jobs');
+  const st = { created: '未开始', queued: '等 WorkBuddy', splitting: '切割中', recutting: '重切片段中', review: '待确认切割', ready: '待混剪', mixing: '混剪中', done: '已完成', error: '出错' };
+  drawer.classList.remove('hidden');
+  drawer.innerHTML = `<div class="row"><h2 class="grow">历史任务</h2><button class="btn sm" id="dx">关闭</button></div>
+    <div class="notice warn" style="margin:8px 0 12px"><b>历史结果保存在这台电脑上。</b>已完成的点进去可复用片段重新混剪；请<b>不要删除本机的工作数据目录</b>，删了历史片段就找不回来了。</div>
+    ${jobs.length ? jobs.map(j => `<div class="jobrow" data-job="${j.id}"><div class="grow"><b>${esc(j.title)}</b><div class="hint">${esc(j.created)} · ${j.n_files} 个文件</div></div>
+      <span class="badge">${j.mode === 'raw' ? '原片' : '已打包'}</span><span class="badge ${j.stage === 'done' ? 'ok' : j.stage === 'error' ? 'bad' : 'warn'}">${st[j.stage] || j.stage}</span></div>`).join('') : '<p class="hint">还没有任务。</p>'}`;
+  $('#dx').onclick = closeDrawer;
+  drawer.querySelectorAll('[data-job]').forEach(r => r.onclick = () => { closeDrawer(); openJob(r.dataset.job); });
+}
+$('#btn-settings').onclick = guard(openSettings);
+$('#btn-history').onclick = guard(openHistory);
+
+/* ───────── 路由 ───────── */
+function route() {
+  const m = location.hash.match(/^#\/job\/([0-9a-f]{12})$/);
+  if (m) viewJob(m[1]).catch(e => { toast(e.message, true); viewHome(); });
+  else viewHome();
+}
+window.addEventListener('hashchange', route);
+if (ensureApiBase()) route();
