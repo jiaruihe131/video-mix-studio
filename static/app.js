@@ -212,6 +212,7 @@ function viewHome() {
     </div>`;
     $('#active-banner').querySelectorAll('.active-job').forEach(a => a.onclick = () => openJob(a.dataset.job));
   }).catch(() => { });
+  updateNavBadge();
   api('/api/commands').then(c => {
     if (c.mode === 'workbuddy' && c.pending > 0) {
       $('#cmd-banner').innerHTML = `<div class="notice warn" style="margin:12px 0"><b>有 ${c.pending} 个任务等 WorkBuddy 处理。</b>
@@ -280,6 +281,7 @@ function render() {
   app.innerHTML = head + stepsBar(j) + body;
   $('#back').onclick = viewHome;
   bind();
+  updateNavBadge();
 }
 
 function viewError() {
@@ -693,6 +695,17 @@ function refreshApplyBar() {
     : '确认后进入混剪；如果想重切，需要新建任务。';
 }
 window.__refreshApplyBar = refreshApplyBar;
+
+/* 右上角「历史任务」角标：显示有几个任务正在跑，醒目提醒客户点进去看进度 */
+const LIVE_STAGES = ['queued', 'splitting', 'recutting', 'mixing', 'review', 'ready'];
+function updateNavBadge() {
+  api('/api/jobs').then(jobs => {
+    const n = jobs.filter(j => LIVE_STAGES.includes(j.stage)).length;
+    const b = $('#nav-live'); if (!b) return;
+    if (n > 0) { b.textContent = n > 99 ? '99+' : String(n); b.classList.remove('hidden'); }
+    else b.classList.add('hidden');
+  }).catch(() => { });
+}
 
 /* ───── 入口二 ───── */
 function viewPacked() {
