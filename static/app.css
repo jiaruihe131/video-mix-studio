@@ -215,6 +215,10 @@ h3{font-size:14px;margin:0 0 4px;font-weight:600}
 .out video{width:100%;display:block;aspect-ratio:9/16;object-fit:contain;background:#000}
 .out .cap{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;font-size:12.5px}
 .out a{color:var(--brand);text-decoration:none}
+.mk-bar{display:flex;flex-wrap:wrap;gap:2px;padding:5px 6px;border-top:1px solid var(--line);background:#fafbfc}
+.mk-block{flex:1 0 auto;min-width:22px;text-align:center;padding:2px 1px;border-radius:3px;background:var(--brand-bg);color:var(--brand-d);font-size:10px;font-weight:600;white-space:nowrap}
+.mk-block:nth-child(2n){background:#e6f7f5;color:#0f766e}
+.mk-block:nth-child(3n){background:#f3e8ff;color:#6b21a8}
 
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);background:#fff;border-left:1px solid var(--line);z-index:40;
   padding:22px 24px;overflow:auto;box-shadow:-12px 0 32px rgba(16,24,40,.08)}
