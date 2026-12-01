@@ -54,7 +54,7 @@ function resetApiBase() {
   ensureApiBase(true);
 }
 
-const CONNECT_TIP = '连不上你电脑上的混剪工具。最常见的原因是 WorkBuddy 被关掉了，或者工具还没启动。';
+const CONNECT_TIP = '连不上你电脑上的混剪工具。可能是工具没启动，也可能是工具出了点问题。';
 const api = async (path, opt = {}) => {
   let r;
   try { r = await fetch(apiUrl(path), opt); }
@@ -76,12 +76,37 @@ function showConnectError(msg) {
     <div style="margin-top:6px">👉 <span class="need">需要你操作：</span>按下面三步做完，再点「重新连接」。</div>
     <ol>
       <li>如果你还没装工具，先${setupLink('下载安装包（约 80 MB）')}，在 WorkBuddy 里把这个文件发给他，让他装好。</li>
-      <li>打开电脑上的 WorkBuddy，跟他说一句「把混剪工具打开」。等他说启动好了，<b>用的时候别把他关掉</b>。</li>
+      <li>打开电脑上的 WorkBuddy，跟他说一句<b>「混剪工具连不上，帮我修一下」</b>。等他说弄好了，<b>用的时候别把他关掉</b>。</li>
       <li>回到这个网页，点下面的「重新连接」。首次弹窗里的地址不用改，直接点「确定」。</li>
     </ol>
-    <div class="row"><button class="btn primary sm" id="conn-retry">重新连接</button><button class="btn sm" id="conn-reset">地址不对，重新填</button></div>`;
+    <div style="margin-top:8px">WorkBuddy 也修不好？<b>不用自己折腾</b>，点下面按钮把情况复制下来，发给你的对接人，他来帮你处理。</div>
+    <div class="row"><button class="btn primary sm" id="conn-retry">重新连接</button><button class="btn sm" id="conn-reset">地址不对，重新填</button><button class="btn sm" id="conn-copy">复制情况，发给对接人</button></div>`;
   $('#conn-retry').onclick = () => { clearConnectError(); probeConnection(); };
   $('#conn-reset').onclick = resetApiBase;
+  $('#conn-copy').onclick = copySupportInfo;
+}
+/* 客户不用懂技术，点一下就把情况复制好，直接发给对接人 */
+function copySupportInfo() {
+  const ua = navigator.userAgent;
+  const browser = ua.includes('Edg/') ? 'Edge' : ua.includes('Chrome/') ? 'Chrome' : ua.includes('Safari/') ? 'Safari' : '其它浏览器';
+  const text = [
+    '混剪工具连不上，我按网页上的步骤做了还是不行。',
+    '时间：' + new Date().toLocaleString('zh-CN'),
+    '浏览器：' + browser,
+    '网页地址：' + location.href,
+    '工具地址：' + (API_BASE || '本机默认地址')
+  ].join('\n');
+  const ok = () => toast('情况说明已复制，直接发给你的对接人就行');
+  const fallback = () => {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); ok(); }
+    catch (e) { toast('复制不了，请把这段话发给对接人：' + text.replace(/\n/g, ' / '), true); }
+    ta.remove();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok).catch(fallback);
+  else fallback();
 }
 function clearConnectError() {
   const box = $('#connect-alert'); if (!box) return;
