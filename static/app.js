@@ -1161,16 +1161,50 @@ async function openSettings() {
     openSettings(); if (JOB) render();
   }));
 }
+let HIST_ARCHIVED = false;
 async function openHistory() {
-  const jobs = await api('/api/jobs');
+  const jobs = await api(HIST_ARCHIVED ? '/api/jobs?archived=1' : '/api/jobs');
   const st = { created: '未开始', queued: '等 WorkBuddy', splitting: '切割中', recutting: '重切片段中', review: '待确认切割', ready: '待混剪', mixing: '混剪中', done: '已完成', error: '出错' };
   drawer.classList.remove('hidden');
-  drawer.innerHTML = `<div class="row"><h2 class="grow">历史任务</h2><button class="btn sm" id="dx">关闭</button></div>
-    <div class="notice warn" style="margin:8px 0 12px"><b>历史结果保存在这台电脑上。</b>已完成的点进去可复用片段重新混剪；请<b>不要删除本机的工作数据目录</b>，删了历史片段就找不回来了。</div>
+  drawer.innerHTML = `<div class="row"><h2 class="grow">历史任务</h2>
+      <button class="btn sm" id="hist-toggle">${HIST_ARCHIVED ? '返回历史任务' : '查看已归档'}</button>
+      <button class="btn sm" id="dx">关闭</button></div>
+    <div class="notice warn" style="margin:8px 0 12px"><b>历史结果保存在这台电脑上。</b>已完成的点进去可复用片段重新混剪。
+      <span class="need">归档只是收起来，随时能恢复；删除后网页里就找不回来了，成片请先下载好。</span></div>
     ${jobs.length ? jobs.map(j => `<div class="jobrow" data-job="${j.id}"><div class="grow"><b>${esc(j.title)}</b><div class="hint">${esc(j.created)} · ${j.n_files} 个文件</div></div>
-      <span class="badge">${j.mode === 'raw' ? '原片' : '已打包'}</span><span class="badge ${j.stage === 'done' ? 'ok' : j.stage === 'error' ? 'bad' : 'warn'}">${st[j.stage] || j.stage}</span></div>`).join('') : '<p class="hint">还没有任务。</p>'}`;
+      <span class="badge">${j.mode === 'raw' ? '原片' : '已打包'}</span><span class="badge ${j.stage === 'done' ? 'ok' : j.stage === 'error' ? 'bad' : 'warn'}">${st[j.stage] || j.stage}</span>
+      <div class="row" style="gap:6px">
+        ${HIST_ARCHIVED ? `<button class="btn sm" data-restore="${j.id}">恢复</button>` : `<button class="btn sm" data-archive="${j.id}">归档</button>`}
+        <button class="btn sm danger" data-delete="${j.id}">删除</button>
+      </div></div>`).join('') : `<p class="hint">${HIST_ARCHIVED ? '还没有归档的任务。' : '还没有任务。'}</p>`}`;
   $('#dx').onclick = closeDrawer;
-  drawer.querySelectorAll('[data-job]').forEach(r => r.onclick = () => { closeDrawer(); openJob(r.dataset.job); });
+  $('#hist-toggle').onclick = guard(async () => { HIST_ARCHIVED = !HIST_ARCHIVED; await openHistory(); });
+  drawer.querySelectorAll('[data-job]').forEach(r => r.onclick = e => {
+    if (e.target.closest('button')) return;
+    closeDrawer(); openJob(r.dataset.job);
+  });
+  drawer.querySelectorAll('[data-archive]').forEach(b => b.onclick = guard(async e => {
+    e.stopPropagation();
+    await post(`/api/jobs/${b.dataset.archive}/archive`, { archived: true });
+    toast('已归档，点「查看已归档」能恢复');
+    updateNavBadge(); await openHistory();
+  }));
+  drawer.querySelectorAll('[data-restore]').forEach(b => b.onclick = guard(async e => {
+    e.stopPropagation();
+    await post(`/api/jobs/${b.dataset.restore}/restore`);
+    toast('已恢复到历史任务');
+    updateNavBadge(); await openHistory();
+  }));
+  drawer.querySelectorAll('[data-delete]').forEach(b => b.onclick = guard(async e => {
+    e.stopPropagation();
+    if (!confirm('确定删除这个任务吗？删除后网页里就找不回来了。成片请先下载好。')) return;
+    const id = b.dataset.delete, wasCurrent = JOB && JOB.id === id;
+    await post(`/api/jobs/${id}/delete`);
+    toast('已删除');
+    updateNavBadge();
+    if (wasCurrent) { JOB = null; location.hash = ''; closeDrawer(); viewHome(); }
+    else await openHistory();
+  }));
 }
 $('#btn-settings').onclick = guard(openSettings);
 $('#btn-history').onclick = guard(openHistory);
