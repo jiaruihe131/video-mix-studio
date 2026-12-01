@@ -918,6 +918,14 @@ function renderMixProgress() {
   el.innerHTML = `<div class="progress ${m.total ? '' : 'ind'}"><i style="width:${m.total ? pct : 35}%"></i></div>
     <b>${esc(JOB.progress || '处理中')}</b>${m.total ? ` · ${pct}%` : ''}`;
 }
+function dedupeNotice(m) {
+  const d = m.dedupe_check;
+  const title = d
+    ? `清单实测：成片两两最低 <b>${d.pairwise}%</b> 不重复，与任一原片最低 <b>${d.original}%</b>（要求 ${d.required}%）`
+    : '已按所选去重档位生成清单，实测数字见「下载清单」里的「去重校验」页';
+  return `<div class="notice warn" style="margin:12px 0"><b>关于去重，先说清楚</b><br>${title}
+    <div class="hint" style="margin-top:6px">这个数字是<b>按片段编号和时长</b>算的，<b>不是平台按画面判重</b>。如果几条原片的同一段画面本来就一样（比如 3 条开头是同一个镜头），就算编号是 A1/A2/A3，画面仍然重复。<b>下面每条成片都列出了用了哪几段，请对着片段画面看一遍</b>：<span class="need">同一段位的几个版本画面要真的不一样才算数</span>。投放前再挑 3–5 条用平台自己的工具测一次。</div></div>`;
+}
 function doneView() {
   const m = JOB.mix || {};
   return `<div class="card"><div class="card-h"><div><h2>混剪完成</h2>
@@ -929,6 +937,7 @@ function doneView() {
     ${m.limit ? `<div class="notice warn" style="border-color:#fedf89"><b>这只是 3 条样片，还没批量出全部。</b>
       <div class="need" style="margin-top:6px">👉 需要你操作：先看下面的样片效果。满意了就点下面按钮，直接把剩下的补出来（已出的样片不会重做）。</div>
       <div class="row" style="margin-top:10px"><button class="btn primary big" id="again">继续出全部（共 ${m.target || '—'} 条）</button></div></div>` : ''}
+    ${dedupeNotice(m)}
     <div class="outgrid" id="outgrid"><p class="muted">加载中…</p></div>
     <div class="notice info" style="margin-top:14px"><b>这批片段还能反复用。</b>想再出一版（换条数 / 换去重口径 / 换模型），点下面按钮回到混剪页，<b>不用重新上传、不用重新切割</b>。
       <div class="row" style="margin-top:8px"><button class="btn" id="reuse">用这批片段重新混剪 →</button></div>
@@ -937,9 +946,22 @@ function doneView() {
 }
 async function loadOutputs() {
   const g = $('#outgrid'); if (!g) return;
-  const list = await api(`/api/jobs/${JOB.id}/outputs`);
-  g.innerHTML = list.slice(0, 60).map(f => `<div class="out"><video preload="none" controls playsinline src="${apiUrl(`/api/jobs/${JOB.id}/output/${f.name}`)}"></video>
-    <div class="cap"><b>${f.name.replace('.mp4', '')}</b><a href="${apiUrl(`/api/jobs/${JOB.id}/output/${f.name}?dl=1`)}">下载</a></div></div>`).join('') +
+  const [list, rows] = await Promise.all([
+    api(`/api/jobs/${JOB.id}/outputs`),
+    api(`/api/jobs/${JOB.id}/manifest-rows`).catch(() => [])
+  ]);
+  const bySeq = {}; rows.forEach(r => bySeq[r.seq] = r.segs || []);
+  g.innerHTML = list.slice(0, 60).map(f => {
+    const n = parseInt(f.name, 10);
+    const segs = bySeq[n] || [];
+    const bar = segs.length
+      ? `<div class="mk-bar" title="这条由 ${segs.join(' → ')} 拼成">${segs.map(s =>
+          `<span class="mk-block" title="${s}">${esc(s)}</span>`).join('')}</div>`
+      : '';
+    return `<div class="out"><video preload="none" controls playsinline src="${apiUrl(`/api/jobs/${JOB.id}/output/${f.name}`)}"></video>
+      <div class="cap"><b>${f.name.replace('.mp4', '')}</b><a href="${apiUrl(`/api/jobs/${JOB.id}/output/${f.name}?dl=1`)}">下载</a></div>
+      ${bar}</div>`;
+  }).join('') +
     (list.length > 60 ? `<p class="hint" style="grid-column:1/-1">仅预览前 60 条，全部请点「打包下载全部」（共 ${list.length} 条）。</p>` : '');
 }
 
