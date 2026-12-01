@@ -54,6 +54,9 @@ const post = (p, b = {}) => api(p, { method: 'POST', headers: { 'Content-Type': 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtSize = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
 const fmtT = s => { s = Math.round(s); return s >= 60 ? Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒' : s + ' 秒'; };
+/* 切割耗时预估：首次切割的瓶颈是「转写文案」(ASR medium)，本地实测 40s 短片单条约 4~5 分钟，
+   识别约 35s/条。缓存命中的重复切割会快很多，但首次必须按未缓存算，否则严重低估。 */
+const splitEta = n => fmtT(n * 300 + 60);
 const L = i => String.fromCharCode(65 + i);
 
 /* ── 区间锁定播放器 ───────────────────────────────────────────────
@@ -168,6 +171,7 @@ function viewHome() {
   <h1>短视频混剪工作台</h1>
   <p class="lead">上传素材，自动切成段落，确认后再按段位随机拼接出一批互不重复的成片。</p>
   <div id="cloud-guide"></div>
+  <div id="active-banner"></div>
   <div id="cmd-banner"></div>
   <div class="entry">
     <div class="card" id="e-raw">
@@ -197,6 +201,17 @@ function viewHome() {
   <div id="home-env"></div>`;
   $('#e-raw').onclick = guard(() => createJob('raw'));
   $('#e-packed').onclick = guard(() => createJob('packed'));
+  // 进行中的任务：返回首页后还能一键回到运行页，不会"找不到任务"
+  const RUNNING = { queued: '等 WorkBuddy', splitting: '切割中', recutting: '重切中', mixing: '混剪中', review: '待确认切割', ready: '待混剪' };
+  api('/api/jobs').then(jobs => {
+    const live = jobs.filter(j => RUNNING[j.stage]);
+    if (!live.length) return;
+    $('#active-banner').innerHTML = `<div class="notice info" style="margin:0 0 18px">
+      <b>你有 ${live.length} 个任务还在进行中，点一下就能回到它的进度页：</b><br>
+      ${live.map(j => `<a href="javascript:void(0)" class="active-job" data-job="${j.id}">→ ${esc(j.title)}（${RUNNING[j.stage]}）</a>`).join('<br>')}
+    </div>`;
+    $('#active-banner').querySelectorAll('.active-job').forEach(a => a.onclick = () => openJob(a.dataset.job));
+  }).catch(() => { });
   api('/api/commands').then(c => {
     if (c.mode === 'workbuddy' && c.pending > 0) {
       $('#cmd-banner').innerHTML = `<div class="notice warn" style="margin:12px 0"><b>有 ${c.pending} 个任务等 WorkBuddy 处理。</b>
@@ -279,12 +294,13 @@ function viewRaw() {
   const j = JOB, s = j.stage;
   const nFiles = (j.files || []).length;
   if (s === 'queued') return busyCard('已投递，等待 WorkBuddy',
-    '任务已交给本机 WorkBuddy。请打开 WorkBuddy 说一句「处理混剪任务」，它会完成切割。本页面会自动更新。',
-    `${nFiles} 条原片，切割约 ${fmtT(nFiles * 130 / 4 + 60)}（WorkBuddy 冷启动更久）；需先在 WorkBuddy 里触发`);
+    '任务已交给本机 WorkBuddy，它会完成切割。本页面会自动更新。',
+    `${nFiles} 条原片，首次切割约 ${splitEta(nFiles)}（含转写文案，这一步最慢）；需先在 WorkBuddy 里触发`,
+    '打开本机 WorkBuddy，说一句「处理混剪任务」');
   if (s === 'recutting') return busyCard('只重切片段', '识别结果不变，只按新切点重切片段 + 验证接缝',
     `约 40 秒（一次重切全部改动过的原片）`);
-  if (s === 'splitting') return busyCard('正在自动切割', '识别换人点 → 校准刀口 → 切段 → 逐帧验证',
-    `${nFiles} 条原片，预计约 ${fmtT(nFiles * 130 / 4 + 60)}；实际随片长浮动`);
+  if (s === 'splitting') return busyCard('正在自动切割', '识别换人点 → 转写文案（最慢） → 校准刀口 → 切段 → 逐帧验证。切完你确认后，下一步才轮到「选模型混剪」',
+    `${nFiles} 条原片，首次切割约 ${splitEta(nFiles)}。转写文案最耗时；同一批片重复切割会快很多。实际随片长浮动`);
   if (s === 'review') return viewReview();
   if (s === 'ready' || s === 'mixing' || s === 'done') return viewMix();
   const n = j.files.length;
@@ -309,8 +325,8 @@ function viewRaw() {
     </div>
     <label class="check ${j.framework_ack ? 'on' : ''}">
       <input type="checkbox" id="ack" ${j.framework_ack ? 'checked' : ''} ${n ? '' : 'disabled'}>
-      <span><b>我确认：这批原片的素材框架基本一致</b><br>
-      <span class="hint">每条原片都是同样的段落顺序（开场 → 介绍 → 卖点 → 号召 …），只是换了人 / 换了说法。</span></span>
+      <span><b class="need">👉 需要你确认：勾选这里</b><br>
+      <span class="hint">我确认这批原片的素材框架基本一致（都是同样的段落顺序：开场 → 介绍 → 卖点 → 号召 …，只是换了人 / 换了说法）。</span></span>
     </label>
     <details style="margin-top:14px"><summary class="muted" style="cursor:pointer">高级：我对切点有要求（可选）</summary>
       <div class="form" style="margin-top:10px">
@@ -321,7 +337,7 @@ function viewRaw() {
     </details>
     <div class="row" style="margin-top:18px">
       <button class="btn primary big" id="go-split" ${(n >= 2 && j.framework_ack) ? '' : 'disabled'}>开始自动切割</button>
-      <span class="hint">${n < 2 ? '先上传至少 2 条原片' : !j.framework_ack ? '请先勾选上面的确认' : `共 ${n} 条原片，预计 ${fmtT(n * 130 / 4 + 60)} 左右（视片长而定）`}</span>
+      <span class="hint">${n < 2 ? '先上传至少 2 条原片' : !j.framework_ack ? '请先勾选上面的确认' : `共 ${n} 条原片，首次切割预计 ${splitEta(n)} 左右（转写文案最慢，视片长而定）`}</span>
     </div>
   </div>`;
 }
@@ -337,9 +353,10 @@ function uploader(kind) {
     </div>`;
 }
 
-function busyCard(title, sub, eta) {
+function busyCard(title, sub, eta, action) {
   return `<div class="card"><h2><span class="spin"></span>${esc(title)}</h2>
     <p class="muted" style="margin:0">${esc(sub)}</p>
+    ${action ? `<div class="notice bad" style="margin:12px 0 4px"><span class="need">👉 需要你操作：${esc(action)}</span></div>` : ''}
     ${eta ? `<div class="notice info" style="margin:12px 0 4px"><b>预计耗时：</b>${esc(eta)}。页面显示「已用时间」和当前步骤，不用干等；处理完会自动进入下一步。</div>` : ''}
     <div class="progress ind"><i></i></div>
     <div class="row"><b id="busy-step">${esc(JOB.progress || '准备中')}</b><span class="grow"></span>
@@ -650,7 +667,7 @@ function viewReview() {
   <div id="review-body"><p class="muted"><span class="spin"></span>加载中…</p></div>
   <div class="card">
     <label class="check" id="ck-wrap"><input type="checkbox" id="ck-ok">
-      <span><b>我已逐段播放确认，切割效果没有问题</b><br>
+      <span><b class="need">👉 需要你确认：勾选这里，才能进入混剪</b><br>
       <span class="hint" id="confirm-hint">确认后进入混剪；如果想重切，需要新建任务。</span></span></label>
     <div class="row" style="margin-top:12px">
       <button class="btn primary big" id="do-confirm" disabled>确认，进入混剪</button>
@@ -664,7 +681,7 @@ function refreshApplyBar() {
   const n = Object.keys(PENDING_CUTS).length;
   const names = Object.keys(PENDING_CUTS);
   $('#apply-info').innerHTML = n
-    ? `已暂存 <b>${n}</b> 条原片的切点改动：${names.map(esc).join('、')}。确认都调好后，点右侧一次应用（约 40 秒，只重切片段）。`
+    ? `<span class="need">👉 需要你操作：已暂存 ${n} 条原片的切点改动（${names.map(esc).join('、')}）。都调好后点右侧「应用全部改动」（约 40 秒）。</span>`
     : '还没有改动切点。拖动任意原片的红线后可在这里统一应用。';
   const btn = $('#apply-all'); if (btn) btn.disabled = n === 0;
   const undo = $('#apply-undo'); if (undo) undo.style.display = n ? '' : 'none';
@@ -679,7 +696,8 @@ window.__refreshApplyBar = refreshApplyBar;
 function viewPacked() {
   const j = JOB, s = j.stage;
   if (s === 'queued') return busyCard('已投递，等待 WorkBuddy',
-    '混剪任务已交给本机 WorkBuddy。请打开 WorkBuddy 说一句「处理混剪任务」。本页面会自动更新。');
+    '混剪任务已交给本机 WorkBuddy。本页面会自动更新。', null,
+    '打开本机 WorkBuddy，说一句「处理混剪任务」');
   if (s === 'ready' || s === 'mixing' || s === 'done') return viewMix();
   const pc = j.packed_check;
   return `
@@ -717,7 +735,8 @@ function packedResult(pc) {
 function viewMix() {
   const j = JOB;
   if (j.stage === 'queued') return busyCard('已投递，等待 WorkBuddy',
-    '混剪任务已交给本机 WorkBuddy。请打开 WorkBuddy 说一句「处理混剪任务」。本页面会自动更新。');
+    '混剪任务已交给本机 WorkBuddy。本页面会自动更新。', null,
+    '打开本机 WorkBuddy，说一句「处理混剪任务」');
   if (j.stage === 'mixing') return busyMix();
   if (j.stage === 'done') { setTimeout(loadOutputs, 0); return doneView(); }
   const a = j.assess, mx = j.mix || {};
@@ -725,6 +744,7 @@ function viewMix() {
   <div class="card"><div class="card-h"><div><h2>选择模型</h2>
     <p class="muted" style="margin:0">模型负责分析各段衔接并给出建议；拼接和去重由本地规则保证，模型不会改动成片。</p></div>
     <button class="btn sm" id="open-settings">管理模型 / 填 API</button></div>
+    <div class="notice bad" style="margin:10px 0"><span class="need">👉 需要你选：点下面一个模型（不确定就选「内置规则」，不用填任何 Key），再到下面点「开始混剪」。</span></div>
     <div class="models">${MODELS.map(m => `
       <div class="model ${SEL_MODEL === m.id ? 'sel' : ''} ${m.configured ? '' : 'dis'}" data-model="${esc(m.id)}">
         <div class="t"><b>${esc(m.name)}</b><span class="badge ${m.configured ? 'ok' : 'warn'}">${m.kind === 'local' ? '本地' : m.kind === 'workbuddy' ? (m.configured ? '已就绪' : '未启用') : m.configured ? '已配置' : '缺 API Key'}</span></div>
