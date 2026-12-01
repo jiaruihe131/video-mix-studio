@@ -1101,7 +1101,7 @@ function viewMix() {
         <option value="60" ${dedupeVal == 60 ? 'selected' : ''}>60%（更稳，条数少一些）</option>
         <option value="75" ${dedupeVal == 75 ? 'selected' : ''}>75%（最稳，条数最少）</option></select>
       <label>画面怎么切</label><select id="mode"><option value="cut">直接切（快，推荐）</option><option value="fade">柔和过渡（慢很多）</option></select>
-      <div class="hint" style="margin-top:6px">去重同时算两种重复：<b>同一段被用了两次</b>；<b>不同素材但画面几乎一样</b>（先比两条素材的总时长差多少，再比同一个位置上的画面）。总时长差超过 12% 的两条素材不按画面判重——那是不同场次，画面本来就不对应。</div>
+      <div class="hint" style="margin-top:6px">去重同时算两种重复：<b>同一段被用了两次</b>；<b>不同素材但拍的是同一段内容</b>（逐帧比对画面，重复几秒就按几秒算，两边时长不一样也没关系）。</div>
     </div>
     <div class="row" style="margin-top:14px"><button class="btn" id="do-assess">看看能出多少条</button>
       <span class="hint">只是算一下，不会出片；几秒钟</span></div>
@@ -1161,10 +1161,10 @@ function dedupeNotice(m) {
   const cd = m.cross_dup
     ? `<div class="hint" style="margin-top:6px"><b>跨素材查重：</b>${esc(m.cross_dup)}</div>` : '';
   return `<div class="notice warn" style="margin:12px 0"><b>关于去重，先说清楚</b><br>${title}
-    <div class="hint" style="margin-top:6px">去重同时算两种重复：<br>
+    <div class="hint" style="margin-top:6px">去重算的是两种重复：<br>
       ① <b>同一段被用了两次</b>（同一条原片的同一个位置）；<br>
-      ② <b>不同素材、但画面几乎一样</b> —— 先看两条素材的<b>总时长差多少</b>，总时长接近才可能是同一场素材的不同版本，
-      再比同一个位置上的画面是不是一样。像的话，这两段按「同一个版本」算，不再当成两个不同版本用。</div>
+      ② <b>不同素材、但拍的是同一段内容</b> —— 逐帧比对画面，算出这两段里有几秒是重复的，按实际重复的秒数算进去。
+      像「同一场素材录了两遍」「改了口播字幕或调色」这种，<b>两边时长不一样也没关系</b>，重复几秒就按几秒算。</div>
     ${cd}
     <div class="hint" style="margin-top:6px"><b>下面每条成片都列出了用了哪几段，请对着片段画面看一遍</b>：<span class="need">同一段位的几个版本画面要真的不一样才算数</span>。投放前再挑 3–5 条用平台自己的工具测一次。</div></div>`;
 }
