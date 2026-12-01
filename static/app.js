@@ -109,6 +109,14 @@ function copySupportInfo() {
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok).catch(fallback);
   else fallback();
 }
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); toast('已复制，发给 WorkBuddy 就行'); }
+  catch (e) { toast('复制不了，请把这段话发给 WorkBuddy：' + text, true); }
+  ta.remove();
+}
 function clearConnectError() {
   const box = $('#connect-alert'); if (!box) return;
   box.dataset.on = ''; box.className = 'hidden'; box.innerHTML = '';
@@ -293,8 +301,14 @@ function viewHome() {
     if (!e.voice) miss.push('声纹组件（识别换人点需要，原片入口不可用）');
     if (!e.asr) miss.push('文案转写组件（不影响使用，但无法检查「话说完」）');
     $('#home-env').innerHTML = miss.length
-      ? `<div class="notice warn" style="margin-top:18px">运行环境缺少：${miss.map(esc).join('；')}。详见安装说明。</div>`
+      ? `<div class="notice warn" style="margin-top:18px">运行环境缺少：${miss.map(esc).join('；')}。让 WorkBuddy 装好组件后刷新这个网页。<div class="row" style="margin-top:8px"><button class="btn sm" id="env-fix">复制安装指令，发给 WorkBuddy</button></div></div>`
       : `<p class="hint" style="margin-top:16px">运行环境正常 · 可用磁盘 ${e.free_gb} GB · ${e.cpu} 核</p>`;
+    const fix = $('#env-fix');
+    if (fix) fix.onclick = () => {
+      const text = '请帮我装好混剪工具的运行组件：ffmpeg、文案转写组件，以及声纹组件（原片入口自动找换人点需要，约 1.5GB）。装好后告诉我，我会刷新网页。';
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('已复制，发给 WorkBuddy 就行'), () => fallbackCopy(text));
+      else fallbackCopy(text);
+    };
   }).catch(() => { });
   if (IS_CLOUD) {
     $('#cloud-guide').innerHTML = `<div class="notice warn" style="margin:0 0 18px">
