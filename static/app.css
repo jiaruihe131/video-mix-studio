@@ -84,6 +84,10 @@ h3{font-size:14px;margin:0 0 4px;font-weight:600}
 .notice.info{background:var(--brand-bg);border-color:#b2ccff;color:#1a3a7a}
 .notice ul{margin:6px 0 0;padding-left:18px}
 .notice b{font-weight:600}
+/* 所有需要客户亲自操作的提示统一红字加粗，一眼能看到 */
+.need{color:var(--bad)!important;font-weight:600}
+.active-job{color:var(--brand);font-weight:600;text-decoration:none;cursor:pointer}
+.active-job:hover{text-decoration:underline}
 
 .check{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border:1px solid var(--line2);border-radius:8px;background:#fff;cursor:pointer}
 .check input{margin-top:4px;width:17px;height:17px;flex:none}
