@@ -3,8 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- ⚠️ 每次改动 app.js / app.css 都要把下面的 v= 换一个新值。
+     否则浏览器（尤其是 GitHub Pages 的 CDN）会拿缓存里的旧文件，
+     客户刷新页面看到的还是老界面、老逻辑，排查起来特别费劲。 -->
+<meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>混剪工作台</title>
-<link rel="stylesheet" href="static/app.css">
+<link rel="stylesheet" href="static/app.css?v=20261201-4">
 </head>
 <body>
 <header class="top">
@@ -23,6 +29,6 @@
 <div id="drawer" class="drawer hidden"></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="static/app.js"></script>
+<script src="static/app.js?v=20261201-4"></script>
 </body>
 </html>
