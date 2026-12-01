@@ -3,6 +3,9 @@ const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
 let JOB = null, POLL = null, MODELS = [], ENV = null, SEL_MODEL = 'rules';
 let PENDING_CUTS = {};   // 复核页跨原片暂存的切点改动：{ 原片名: [切点...] }。统一在最后一次性应用。
+let REV_ITEMS = [];      // 复核页每条原片的原始切点（算段数用）
+let REV_EXCLUDE = new Set();  // 客户手动勾选「不参与混剪」的原片名
+let REV_EXCL_CHANGED = false; // 手动排除名单有没有被客户改过（决定「应用全部改动」要不要亮）
 
 /* ── API 地址 ─────────────────────────────────────────────────────
    本机部署：同源，API_BASE 留空。
@@ -474,27 +477,44 @@ function patchBusy() {
 }
 
 /* ───── 复核（确认闸门） ───── */
-/* 原片时间条：每一段一个色块，宽度按段长比例；切点是**可拖动的红色竖线**。
+/* 原片时间条：每一段一个色块，宽度按段长比例；切点是**可拖动、可加、可删的红色竖线**。
    点色块 → 在完整原片里从该段起点播到终点（含前后切线）；
-   拖红线 → 直接改这一刀的位置，客户拖到哪就切到哪（不再自动校准）。*/
-function timelineHTML(it, jid) {
-  const total = it.duration || 1;
-  const bounds = [0, ...it.cuts, total];
-  const blocks = it.segments.map((s, i) => {
+   拖红线 → 直接改这一刀的位置，客户拖到哪就切到哪（不再自动校准）；
+   红线上的 ✕ → 删掉这一刀；「＋加一刀」→ 在时间条上点位置加一刀。*/
+
+const segCode = i => String.fromCharCode(65 + i);   // 第 0 段 = A
+
+/* 时间条内容：色块（每段一个）+ 红线（每刀一个，带 ✕ 删除）。
+   刀数会变（客户能加刀/删刀），所以这个函数要能反复调用重建整条。 */
+function tlBarHTML(cuts, total) {
+  const bounds = [0, ...cuts, total];
+  const blocks = [];
+  for (let i = 0; i < bounds.length - 1; i++) {
     const a = bounds[i], e = bounds[i + 1], dur = e - a;
     const pct = Math.max(0.5, (dur / total) * 100);
-    return `<button type="button" class="tl-block" data-i="${i}" data-code="${s.code}"
+    blocks.push(`<button type="button" class="tl-block" data-i="${i}" data-code="${segCode(i)}"
         data-start="${a.toFixed(3)}" data-end="${e.toFixed(3)}"
-        style="width:${pct.toFixed(3)}%" title="${s.code} ${a.toFixed(1)}–${e.toFixed(1)}s">
-        <span class="tl-code">${s.code}</span>${dur >= 8 ? `<span class="tl-dur">${dur.toFixed(0)}s</span>` : ''}</button>`;
-  });
-  // 红色切点竖线：可拖动（pointer 事件在 wireTimelines 里绑）
-  const marks = it.cuts.map((c, i) => {
+        style="width:${pct.toFixed(3)}%" title="${segCode(i)} ${a.toFixed(1)}–${e.toFixed(1)}s">
+        <span class="tl-code">${segCode(i)}</span>${dur >= 8 ? `<span class="tl-dur">${dur.toFixed(0)}s</span>` : ''}</button>`);
+  }
+  const marks = cuts.map((c, i) => {
     const l = Math.min(99.9, (+c / total) * 100);
-    return `<span class="tl-cut" data-i="${i}" style="left:${l.toFixed(3)}%" title="第${i + 1}刀 ${(+c).toFixed(2)}s · 左右拖动可改位置"><i>${i + 1}</i></span>`;
+    return `<span class="tl-cut" data-i="${i}" style="left:${l.toFixed(3)}%"
+        title="第${i + 1}刀 ${(+c).toFixed(2)}s · 左右拖动可改位置">
+        <i>${i + 1}</i><b class="tl-x" title="删掉这一刀">✕</b></span>`;
   }).join('');
-  return `<div class="tl-bar" data-total="${total}">${blocks.join('')}${marks}</div>
+  return blocks.join('') + marks;
+}
+
+function timelineHTML(it, jid) {
+  const total = it.duration || 1;
+  return `<div class="tl-bar" data-total="${total}">${tlBarHTML(it.cuts || [], total)}</div>
     <div class="tl-axis"><span>0s</span><span>${(total / 2).toFixed(0)}s</span><span>${total.toFixed(0)}s</span></div>
+    <div class="tl-tools">
+      <button type="button" class="btn sm" data-addcut="1">＋ 加一刀</button>
+      <button type="button" class="btn sm" data-delcut="1">－ 删掉最后一刀</button>
+      <span class="hint" data-toolhint>要加一刀：点「＋ 加一刀」，再点时间条上想切的位置。要删：点红线上的 ✕。</span>
+    </div>
     <div class="scrub">
       <div class="scrub-cell"><canvas class="scrub-cv before" width="180" height="320"></canvas>
         <b>刀口前一线</b><span class="scrub-t before">拖红线时显示</span></div>
@@ -502,6 +522,75 @@ function timelineHTML(it, jid) {
         <b>刀口后一线</b><span class="scrub-t after">拖红线时显示</span></div>
       <div class="scrub-hint"><b>拖红线时看这里</b><br>左右两格是刀口前 / 后的真实画面。边拖边看，确定你想要的切割点。</div>
     </div>`;
+}
+
+/* ── 段数一致性：混剪按段位一一替换（A 段换 A 段、B 段换 B 段），
+   所以每条原片必须切出同样多的段。段数不一样的少数派自动排除。 ── */
+function revSegCounts() {
+  const out = {};
+  (REV_ITEMS || []).forEach(it => {
+    const c = PENDING_CUTS[it.name] || it.cuts || [];
+    out[it.name] = c.length + 1;
+  });
+  return out;
+}
+
+function revAlignInfo() {
+  const counts = revSegCounts();
+  const live = (REV_ITEMS || []).filter(it => !REV_EXCLUDE.has(it.name));
+  if (!live.length) return { counts, majority: 0, oddNames: new Set(), live };
+  const tally = {};
+  live.forEach(it => { tally[counts[it.name]] = (tally[counts[it.name]] || 0) + 1; });
+  let majority = null;
+  Object.keys(tally).map(Number).sort((a, b) => a - b).forEach(k => {
+    if (majority === null || tally[k] > tally[majority]) majority = k;
+  });
+  const oddNames = new Set(live.filter(it => counts[it.name] !== majority).map(it => it.name));
+  return { counts, majority, oddNames, live };
+}
+
+/* 顶部「段数一致性」面板 + 每条原片的状态角标 */
+function refreshAlignBar() {
+  const box = $('#rev-align'); if (!box) return;
+  const info = revAlignInfo();
+  document.querySelectorAll('.rev-item').forEach(el => {
+    const nm = el.getAttribute('data-src');
+    const st = el.querySelector('.rev-state');
+    if (!st) return;
+    const n = info.counts[nm] || 0;
+    if (REV_EXCLUDE.has(nm)) {
+      st.innerHTML = `<span class="badge">不参与混剪</span> <span class="muted">${n} 段</span>`;
+      st.className = 'rev-state dim';
+    } else if (info.oddNames.has(nm)) {
+      st.innerHTML = `<span class="badge bad">段数不一致</span> <span class="muted">${n} 段（多数 ${info.majority} 段）</span>`;
+      st.className = 'rev-state warn';
+    } else {
+      st.innerHTML = `<span class="muted">${n} 段</span>`;
+      st.className = 'rev-state';
+    }
+  });
+  if (!REV_ITEMS.length) { box.innerHTML = ''; return; }
+  const rows = REV_ITEMS.map(it => {
+    const n = info.counts[it.name] || 0;
+    let st = '正常', cls = '';
+    if (REV_EXCLUDE.has(it.name)) { st = '你勾了「不参与混剪」'; cls = 'dim'; }
+    else if (info.oddNames.has(it.name)) {
+      const diff = n - info.majority;
+      st = `段数不一致，${diff > 0 ? '多' : '少'} ${Math.abs(diff)} 刀`;
+      cls = 'bad';
+    }
+    return `<tr><td>${esc(it.name)}</td><td>${n} 段</td><td class="${cls}">${st}</td></tr>`;
+  }).join('');
+  const bad = info.oddNames.size > 0;
+  box.innerHTML = `<div class="notice ${bad ? 'bad' : 'ok'}">
+    <b>${bad ? '段数还不一致，混剪不能开始' : '段数已统一，可以进入混剪'}</b>
+    <div class="hint" style="margin:4px 0 8px">混剪是按段位一一替换的（A 段换 A 段、B 段换 B 段），
+      所以<b>每条原片必须切出同样多的段</b>${bad ? `。现在多数是 ${info.majority} 段` : `（${info.majority} 段）`}。</div>
+    <table class="mini-tbl"><tr><th>原片</th><th>段数</th><th>状态</th></tr>${rows}</table>
+    ${bad ? `<div class="hint">改法：在那条原片上点「＋ 加一刀」补上缺的刀，或点红线上的 ✕ 删掉多的刀；
+      改完点页面顶部「应用全部改动」，段数一致后会自动全部纳入混剪。
+      不想改就勾上「不参与混剪」，它会被跳过。</div>` : ''}
+  </div>`;
 }
 
 function wireTimelines() {
@@ -516,14 +605,30 @@ function wireTimelines() {
     if (!bar || !video) return;
     const total = +bar.dataset.total || 1;
     const src = apiUrl(`/api/jobs/${JOB.id}/packed/${encodeURIComponent(name)}`);
-    const marks = [...bar.querySelectorAll('.tl-cut')];
-    const cuts = marks.map(h => +(h.style.left.replace('%', '')) / 100 * total);
+    const segBase = src;
+    const cutRow = item.querySelector('.cutedit');
+    const segsBox = item.querySelector('.segs');
+
+    // 切点数组：客户可以加刀、删刀，所以是可增可减的
+    let cuts = (item.getAttribute('data-cuts') || '').split(',')
+      .filter(s => s !== '').map(Number).filter(v => isFinite(v));
+    let addMode = false, dirty = false, dragI = -1;
+    const bounds = () => [0, ...cuts, total];
+
     let loaded = false;
     let curRange = [0, total];   // 主播放器当前段区间，点色块时更新
     const mainPlayer = wireSegPlayer(video, () => curRange, {
       ready: cb => video.addEventListener('loadedmetadata', cb, { once: true }),
       onEnd: () => { range.textContent = '已停在本段结尾（切线前）'; },
     });
+
+    const markChanged = () => {
+      PENDING_CUTS[name] = cuts.slice();
+      dirty = true;
+      refreshAlignBar();
+      if (typeof window.__refreshApplyBar === 'function') window.__refreshApplyBar();
+    };
+    const tip = t => { if (range) range.textContent = t; };
 
     // ---- 擦洗预览：一个隐藏 video 逐帧 seek，画到「刀前/刀后」两个 canvas ----
     const cvBefore = wrap.querySelector('.scrub-cv.before');
@@ -569,16 +674,173 @@ function wireTimelines() {
       })();
     }
 
-    wrap.querySelectorAll('.tl-block').forEach(b => {
-      b.onclick = () => {
-        if (bar.dataset.dragging === '1') return;
-        const st = +b.dataset.start, e = +b.dataset.end;
-        curRange = [st, e];                 // 进度条区间锁到这一段
+    // ---- 重建：刀数变了要重画色块 / 红线 / 秒数行 / 各段片段 ----
+    function renderBar() {
+      bar.innerHTML = tlBarHTML(cuts, total);
+      bar.classList.toggle('adding', addMode);
+    }
+    function renderCutRow() {
+      const head = `<span class="hint" style="align-self:center">切点(秒)：</span>`;
+      const body = cuts.map((c, i) => `<span class="c">第${i + 1}刀
+          <input data-i="${i}" value="${(+c).toFixed(2)}">
+          <button type="button" class="x-del" data-di="${i}" title="删掉这一刀">✕</button></span>`).join('');
+      cutRow.innerHTML = head + body +
+        (cuts.length ? '' : '<span class="hint">这一条现在没有切点（整条算 1 段）</span>');
+      cutRow.querySelectorAll('input').forEach(inp => {
+        inp.addEventListener('change', () => {
+          const i = +inp.dataset.i;
+          let v = +inp.value;
+          if (!isFinite(v)) return;
+          const lo = i === 0 ? 0.5 : cuts[i - 1] + 1;
+          const hi = i === cuts.length - 1 ? total - 0.5 : cuts[i + 1] - 1;
+          cuts[i] = Math.max(lo, Math.min(hi, Math.round(v * 100) / 100));
+          renderBar(); markChanged(); syncSegments();
+          tip('已暂存改动，各段片段已同步；所有原片调好后，在页面顶部一次性应用');
+        });
+      });
+      cutRow.querySelectorAll('.x-del').forEach(b => {
+        b.onclick = () => removeCut(+b.dataset.di);
+      });
+    }
+    let segRange = [], segPlayers = [];
+    function renderSegs() {
+      const b = bounds();
+      const html = [];
+      for (let i = 0; i < b.length - 1; i++) {
+        html.push(`<div class="seg"><video class="segvid" data-segidx="${i}" preload="metadata" playsinline
+              src="${segBase}#t=${b[i].toFixed(3)},${b[i + 1].toFixed(3)}"></video>
+            <div class="cap"><b>${segCode(i)}</b><span class="segcap">${b[i].toFixed(1)}–${b[i + 1].toFixed(1)}s · ${(b[i + 1] - b[i]).toFixed(1)}s</span></div></div>`);
+      }
+      segsBox.innerHTML = html.join('');
+      segRange = [];
+      segsBox.querySelectorAll('.segvid').forEach((v, i) => { segRange[i] = [b[i], b[i + 1]]; });
+      segPlayers = [...segsBox.querySelectorAll('.segvid')].map((v, i) => wireSegPlayer(v, () => segRange[i] || [0, total]));
+    }
+    function syncSegments() {
+      const b = bounds();
+      segsBox.querySelectorAll('.segvid').forEach((v, i) => {
+        const a = b[i], e = b[i + 1];
+        if (a == null || e == null) return;
+        segRange[i] = [a, e];
+        const want = `${segBase}#t=${a.toFixed(3)},${e.toFixed(3)}`;
+        if (v.getAttribute('src') !== want) { v.src = want; v.load(); }
+        const cap = v.parentElement.querySelector('.segcap');
+        if (cap) cap.textContent = `${a.toFixed(1)}–${e.toFixed(1)}s · ${(e - a).toFixed(1)}s`;
+        if (segPlayers[i]) segPlayers[i].refresh();
+      });
+    }
+    // 只改位置/宽度（拖动时用，不重建 DOM）
+    function redraw() {
+      const b = bounds();
+      bar.querySelectorAll('.tl-block').forEach((el, i) => {
+        const a = b[i], e = b[i + 1], dur = e - a;
+        el.style.width = (dur / total * 100).toFixed(3) + '%';
+        el.dataset.start = a.toFixed(3); el.dataset.end = e.toFixed(3);
+        el.title = `${el.dataset.code} ${a.toFixed(1)}–${e.toFixed(1)}s`;
+        const dl = el.querySelector('.tl-dur');
+        if (dl) dl.textContent = dur.toFixed(0) + 's';
+      });
+      bar.querySelectorAll('.tl-cut').forEach((h, i) => {
+        h.style.left = (cuts[i] / total * 100).toFixed(3) + '%';
+        h.title = `第${i + 1}刀 ${cuts[i].toFixed(2)}s · 左右拖动可改位置`;
+      });
+      cutRow.querySelectorAll('input').forEach(inp => {
+        const i = +inp.dataset.i;
+        if (i < cuts.length) inp.value = cuts[i].toFixed(2);
+      });
+    }
+    function renderAll() { renderBar(); renderCutRow(); renderSegs(); }
+
+    // ---- 加刀 / 删刀 ----
+    function removeCut(i) {
+      if (i < 0 || i >= cuts.length) return;
+      cuts.splice(i, 1);
+      renderAll(); markChanged(); syncSegments();
+      tip(`已删掉第${i + 1}刀，这条现在是 ${cuts.length + 1} 段；所有原片调好后，在页面顶部一次性应用`);
+    }
+    function addCutAt(t) {
+      let idx = cuts.findIndex(c => c > t);
+      if (idx < 0) idx = cuts.length;
+      const prev = idx > 0 ? cuts[idx - 1] : 0;
+      const next = idx < cuts.length ? cuts[idx] : total;
+      if (t - prev < 1.0 || next - t < 1.0) {
+        toast('离旁边的切点太近了，每一段至少留 1 秒', true);
+        return;
+      }
+      // 注意 splice 的参数：(起点, 删除个数, 插入值)。写错会变成「删掉后面所有刀」。
+      cuts.splice(idx, 0, Math.round(t * 100) / 100);
+      addMode = false;
+      const addBtn = wrap.querySelector('[data-addcut]');
+      if (addBtn) addBtn.textContent = '＋ 加一刀';
+      renderAll(); markChanged(); syncSegments();
+      tip(`已在 ${t.toFixed(2)}s 加了一刀，这条现在是 ${cuts.length + 1} 段；所有原片调好后，在页面顶部一次性应用`);
+    }
+    const timeAt = e => {
+      const rect = bar.getBoundingClientRect();
+      return Math.max(0.5, Math.min(total - 0.5, (e.clientX - rect.left) / rect.width * total));
+    };
+
+    // ---- 拖红线改切点（事件委托，刀数变了也不用重绑）----
+    bar.addEventListener('pointerdown', e => {
+      if (e.target.closest('.tl-x')) return;   // ✕ 是删刀，不当拖动
+      const x = e.target.closest('.tl-cut');
+      if (!x) return;
+      e.preventDefault(); e.stopPropagation();
+      bar.dataset.dragging = '1';
+      dragI = +x.dataset.i;
+      x.classList.add('drag');
+      try { x.setPointerCapture(e.pointerId); } catch (_) { }
+      tip('正在拖动…（看下方刀前/刀后画面）');
+      scrub(cuts[dragI]);
+    });
+    bar.addEventListener('pointermove', e => {
+      if (bar.dataset.dragging !== '1' || dragI < 0) return;
+      let t = timeAt(e);
+      const lo = dragI === 0 ? 0.5 : cuts[dragI - 1] + 1;
+      const hi = dragI === cuts.length - 1 ? total - 0.5 : cuts[dragI + 1] - 1;
+      t = Math.max(lo, Math.min(hi, t));
+      cuts[dragI] = Math.round(t * 100) / 100;
+      cur.textContent = `第${dragI + 1}刀 → ${cuts[dragI].toFixed(2)}s`;
+      redraw();
+      scrub(cuts[dragI]);   // 边拖边刷新刀口两侧画面
+      markChanged();    // 暂存改动，统一在顶部应用
+    });
+    const endDrag = e => {
+      if (bar.dataset.dragging !== '1') return;
+      try { bar.querySelector('.tl-cut.drag')?.releasePointerCapture(e.pointerId); } catch (_) { }
+      bar.querySelectorAll('.tl-cut.drag').forEach(h => h.classList.remove('drag'));
+      bar.dataset.dragging = '0';
+      bar.dataset.justDragged = '1';
+      setTimeout(() => { bar.dataset.dragging = ''; bar.dataset.justDragged = ''; }, 250);
+      dragI = -1;
+      if (dirty) {
+        syncSegments();   // 松手即让下方各段片段一起按新切点更新
+        tip('已暂存改动，各段片段已同步；所有原片调好后，在页面顶部一次性应用');
+      }
+    };
+    bar.addEventListener('pointerup', endDrag);
+    bar.addEventListener('pointercancel', endDrag);
+
+    // ---- 点击：删刀 / 放新刀 / 播放某段 ----
+    bar.addEventListener('click', e => {
+      const x = e.target.closest('.tl-x');
+      if (x) {
+        e.stopPropagation();
+        removeCut(+x.closest('.tl-cut').dataset.i);
+        return;
+      }
+      if (bar.dataset.justDragged) return;
+      const blk = e.target.closest('.tl-block');
+      if (blk) {
+        if (addMode) { addCutAt(timeAt(e)); return; }
+        // 点色块 → 在完整原片里只播这一段
+        const st = +blk.dataset.start, en = +blk.dataset.end;
+        curRange = [st, en];
         mainPlayer.refresh();
-        wrap.querySelectorAll('.tl-block').forEach(x => x.classList.remove('on'));
-        b.classList.add('on');
-        cur.textContent = `${b.dataset.code} · ${st.toFixed(1)}–${e.toFixed(1)}s`;
-        range.textContent = '只播这一段，进度条拖不出去；到切线自动停';
+        bar.querySelectorAll('.tl-block').forEach(x2 => x2.classList.remove('on'));
+        blk.classList.add('on');
+        cur.textContent = `${blk.dataset.code} · ${st.toFixed(1)}–${en.toFixed(1)}s`;
+        tip('只播这一段，进度条拖不出去；到切线自动停');
         const play = () => mainPlayer.playFrom(st - 0.3);
         if (!loaded) {
           video.src = src; loaded = true;
@@ -588,118 +850,26 @@ function wireTimelines() {
           if (video.readyState > 0) play();
           else video.addEventListener('loadedmetadata', play, { once: true });
         }
-      };
+        return;
+      }
+      if (addMode) addCutAt(timeAt(e));
     });
 
-    // ---- 红线拖动改切点 ----
-    // 改动只登记到 PENDING_CUTS（跨原片暂存），不立即重切。
-    // 客户把每条原片都调好后，在页面顶部点一次「应用全部改动」，一次性重切所有原片。
-    const inputs = [...item.querySelectorAll('.cutedit input')];
-    let dirty = false;
-    const markChanged = () => {
-      PENDING_CUTS[name] = cuts.slice();
-      dirty = true;
-      if (typeof window.__refreshApplyBar === 'function') window.__refreshApplyBar();
+    // ---- 工具条：加一刀 / 删最后一刀 ----
+    const addBtn = wrap.querySelector('[data-addcut]');
+    if (addBtn) addBtn.onclick = () => {
+      addMode = !addMode;
+      bar.classList.toggle('adding', addMode);
+      addBtn.textContent = addMode ? '点时间条选位置（再点此取消）' : '＋ 加一刀';
+      tip(addMode ? '现在点时间条上想切的位置，就在那里加一刀' : '');
     };
-    // 兼容旧调用点：applyBtn() 仍返回一个按钮，但只标记改动、不再各自提交
-    const applyBtn = () => {
-      let btn = wrap.querySelector('.tl-apply');
-      if (!btn) {
-        btn = document.createElement('button');
-        btn.className = 'btn tl-apply';
-        btn.style.marginTop = '10px';
-        btn.textContent = '这条已改动（统一在顶部应用）';
-        btn.disabled = true;
-        wrap.appendChild(btn);
-      }
-      return btn;
+    const delBtn = wrap.querySelector('[data-delcut]');
+    if (delBtn) delBtn.onclick = () => {
+      if (!cuts.length) { toast('这一条已经没有刀了', true); return; }
+      removeCut(cuts.length - 1);
     };
-    const redraw = () => {
-      const bounds = [0, ...cuts, total];
-      bar.querySelectorAll('.tl-block').forEach((b, i) => {
-        const a = bounds[i], e = bounds[i + 1], dur = e - a;
-        b.style.width = (dur / total * 100).toFixed(3) + '%';
-        b.dataset.start = a.toFixed(3); b.dataset.end = e.toFixed(3);
-        b.title = `${b.dataset.code} ${a.toFixed(1)}–${e.toFixed(1)}s`;
-        const dl = b.querySelector('.tl-dur');
-        if (dl) dl.textContent = dur.toFixed(0) + 's';
-      });
-      marks.forEach((h, i) => {
-        h.style.left = (cuts[i] / total * 100).toFixed(3) + '%';
-        h.title = `第${i + 1}刀 ${cuts[i].toFixed(2)}s · 左右拖动可改位置`;
-      });
-      inputs.forEach((inp, i) => { inp.value = cuts[i].toFixed(2); });
-    };
-    // 下方"各段片段"：每段一个区间锁定播放器（进度条只在自己段内走）。
-    // segRange[i] 是该段的 [start,end]，红线拖动后由 syncSegments 一并更新。
-    const segVids = [...item.querySelectorAll('.segvid')];
-    const segBase = apiUrl(`/api/jobs/${JOB.id}/packed/${encodeURIComponent(name)}`);
-    const segRange = segVids.map((v, i) => {
-      const m = (v.getAttribute('src') || '').match(/#t=([\d.]+),([\d.]+)/);
-      return m ? [+m[1], +m[2]] : [0, total];
-    });
-    const segPlayers = segVids.map((v, i) => wireSegPlayer(v, () => segRange[i]));
-    const syncSegments = () => {
-      const bounds = [0, ...cuts, total];
-      segVids.forEach((v, i) => {
-        const a = bounds[i], b = bounds[i + 1];
-        if (a == null || b == null) return;
-        segRange[i] = [a, b];
-        const want = `${segBase}#t=${a.toFixed(3)},${b.toFixed(3)}`;
-        if (v.getAttribute('src') !== want) { v.src = want; v.load(); }
-        const cap = v.parentElement.querySelector('.segcap');
-        if (cap) cap.textContent = `${a.toFixed(1)}–${b.toFixed(1)}s · ${(b - a).toFixed(1)}s`;
-        segPlayers[i].refresh();
-      });
-    };
-    marks.forEach((h, i) => {
-      h.addEventListener('pointerdown', e => {
-        e.preventDefault(); e.stopPropagation();
-        bar.dataset.dragging = '1';
-        h.classList.add('drag');
-        try { h.setPointerCapture(e.pointerId); } catch (_) {}
-        range.textContent = '正在拖动…（看上方刀前/刀后画面）';
-        scrub(cuts[i]);   // 一按下就显示当前切点两侧画面
-      });
-      h.addEventListener('pointermove', e => {
-        if (bar.dataset.dragging !== '1') return;
-        const rect = bar.getBoundingClientRect();
-        let t = (e.clientX - rect.left) / rect.width * total;
-        const lo = i === 0 ? 0.5 : cuts[i - 1] + 0.5;
-        const hi = i === cuts.length - 1 ? total - 0.5 : cuts[i + 1] - 0.5;
-        t = Math.max(lo, Math.min(hi, t));
-        cuts[i] = Math.round(t * 100) / 100;
-        cur.textContent = `第${i + 1}刀 → ${cuts[i].toFixed(2)}s`;
-        redraw();
-        scrub(cuts[i]);   // 边拖边刷新刀口两侧画面
-        markChanged();    // 暂存改动，统一在顶部应用
-      });
-      const endDrag = e => {
-        if (bar.dataset.dragging !== '1') return;
-        try { h.releasePointerCapture(e.pointerId); } catch (_) {}
-        h.classList.remove('drag');
-        bar.dataset.dragging = '0';
-        setTimeout(() => { bar.dataset.dragging = ''; }, 150);
-        if (dirty) {
-          syncSegments();   // 松手即让下方各段片段一起按新切点更新
-          range.textContent = '已暂存改动，各段片段已同步；所有原片调好后，在页面顶部一次性应用';
-        }
-      };
-      h.addEventListener('pointerup', endDrag);
-      h.addEventListener('pointercancel', endDrag);
-    });
-    inputs.forEach((inp, i) => {
-      inp.addEventListener('change', () => {
-        const v = +inp.value;
-        if (!isFinite(v)) return;
-        const lo = i === 0 ? 0.5 : cuts[i - 1] + 0.5;
-        const hi = i === cuts.length - 1 ? total - 0.5 : cuts[i + 1] - 0.5;
-        cuts[i] = Math.max(lo, Math.min(hi, Math.round(v * 100) / 100));
-        redraw(); applyBtn(); markChanged();
-        syncSegments();
-        range.textContent = '已暂存改动，各段片段已同步；所有原片调好后，在页面顶部一次性应用';
-      });
-    });
+
+    renderAll();
   });
 }
 
@@ -707,9 +877,18 @@ async function viewReviewLoad() {
   const d = await api(`/api/jobs/${JOB.id}/review`);
   const box = $('#review-body'); if (!box) return;
   const jid = JOB.id;
-  box.innerHTML = d.items.map(it => `
-    <div class="rev-item" data-src="${esc(it.name)}">
-      <div class="rev-h"><b>${esc(it.name)}</b><span class="muted">${it.cuts.length} 刀 → ${it.segments.length} 段 · 原片 ${(it.duration || 0).toFixed(1)}s</span></div>
+  REV_ITEMS = (d.items || []).map(it => ({ name: it.name, cuts: (it.cuts || []).slice() }));
+  REV_EXCLUDE = new Set(d.exclude_manual || []);
+  REV_EXCL_CHANGED = false;
+  box.innerHTML = (d.items || []).map(it => `
+    <div class="rev-item" data-src="${esc(it.name)}"
+         data-cuts="${(it.cuts || []).join(',')}" data-excluded="${it.excluded ? 1 : 0}">
+      <div class="rev-h"><b>${esc(it.name)}</b>
+        <span class="muted">${(it.cuts || []).length} 刀 · 原片 ${(it.duration || 0).toFixed(1)}s</span>
+        <span class="rev-state"></span>
+        <label class="check mini"><input type="checkbox" data-excl="${esc(it.name)}"
+          ${REV_EXCLUDE.has(it.name) ? 'checked' : ''}> 不参与混剪</label>
+      </div>
       <div class="tl-wrap">
         <div class="tl-title"><b>原片时间条</b><span class="hint">点任意一段，在完整原片里播放这一段——到切线会自动停，用来确认切点落在换人 / 话说完的地方</span></div>
         ${timelineHTML(it, jid)}
@@ -718,43 +897,51 @@ async function viewReviewLoad() {
           <div class="tl-info"><span class="hint">当前：<b class="tl-cur">— 点上方色块开始 —</b></span><span class="hint tl-range"></span></div>
         </div>
       </div>
-      <div class="cutedit"><span class="hint" style="align-self:center">切点(秒)：</span>
-        ${it.cuts.map((c, i) => `<span class="c">第${i + 1}刀 <input data-n="${esc(it.name)}" data-i="${i + 1}" value="${(+c).toFixed(2)}">
-          <button class="btn sm" data-save="1" style="padding:1px 8px">改</button></span>`).join('')}</div>
+      <div class="cutedit"></div>
       <div class="tl-detail">
-        <div class="tl-title" style="padding:12px 16px 6px"><b>各段片段</b><span class="hint">拖动上方红线调整切点后，这里的画面会跟着一起变；点某段可播放该段完整内容</span></div>
-        <div class="segs">${it.segments.map((s, si) => `
-          <div class="seg"><video class="segvid" data-segidx="${si}" preload="metadata" playsinline
-              src="${apiUrl(`/api/jobs/${jid}/packed/${encodeURIComponent(it.name)}#t=${s.start.toFixed(3)},${s.end.toFixed(3)}`)}"></video>
-            <div class="cap"><b>${s.code}</b><span class="segcap">${s.start.toFixed(1)}–${s.end.toFixed(1)}s · ${s.dur.toFixed(1)}s</span></div></div>`).join('')}</div>
+        <div class="tl-title" style="padding:12px 16px 6px"><b>各段片段</b><span class="hint">拖动上方红线、加油或删刀后，这里的画面会跟着一起变；点某段可播放该段完整内容</span></div>
+        <div class="segs"></div>
       </div>
     </div>`).join('');
   wireTimelines();
   $('#rev-meta').innerHTML = `用时 ${fmtT(d.seconds || 0)}` +
     (d.verify_ok === false ? ' · <span style="color:var(--bad)">接缝验证发现问题，请重点看下方各段片段</span>' : ' · 接缝验证全部通过');
+  refreshAlignBar();
+  let warn = '';
+  if (d.guard_fail && d.guard_fail.length) {
+    const rows = d.guard_fail.map(r => `<li><b>${esc(r.name)}</b> 第${r.cut_no}刀（约 ${(+r.original).toFixed(2)}s）—— 附近画面切不开</li>`).join('');
+    warn += `<div class="notice bad"><b>这几刀自动切不开，需要你手动挪一下：</b><ul>${rows}</ul>
+      在下面对应的原片上<b>拖红线</b>（或直接改秒数）挪到能切开的位置，再点顶部「应用全部改动」。</div>`;
+  }
   if (d.dropped && d.dropped.length)
-    $('#rev-warn').innerHTML = `<div class="notice warn"><b>这些原片的段数和大多数不一样，已先排除：</b>${d.dropped.map(esc).join('、')}<br>
-      如果你确认它们框架一致，可以点「重新切割」，在高级选项里指定切点。</div>`;
-  box.querySelectorAll('[data-save]').forEach(b => b.onclick = guard(async () => {
-    const inp = b.previousElementSibling;
-    const item = b.closest('.rev-item');
-    const cur = [...item.querySelectorAll('.cutedit input')].map(x => +x.value);
-    await post(`/api/jobs/${JOB.id}/drag-cuts`, { cuts: { [inp.dataset.n]: cur } });
-    toast('已提交，正在按新切点重切…'); await loadJob(JOB.id); render();
-  }));
+    warn += `<div class="notice warn"><b>这几条原片的段数和大多数不一样，已经自动排除、不参与混剪：</b>${d.dropped.map(esc).join('、')}<br>
+      想把它们用上：在下面的「段数一致性」表里看差几刀，然后在那条原片上<b>加刀 / 删刀</b>改成一致，
+      再点顶部「应用全部改动」——一致后会自动全部纳入。</div>`;
+  if (warn) $('#rev-warn').innerHTML = warn;
+  box.querySelectorAll('[data-excl]').forEach(ck => ck.onchange = () => {
+    const nm = ck.getAttribute('data-excl');
+    if (ck.checked) REV_EXCLUDE.add(nm); else REV_EXCLUDE.delete(nm);
+    REV_EXCL_CHANGED = true;
+    refreshAlignBar();
+    if (typeof window.__refreshApplyBar === 'function') window.__refreshApplyBar();
+  });
 }
 function viewReview() {
   PENDING_CUTS = {};   // 进入确认页先清空暂存
+  REV_EXCLUDE = new Set();
+  REV_EXCL_CHANGED = false;
   setTimeout(() => { viewReviewLoad(); refreshApplyBar(); }, 0);
   return `
   <div class="card">
     <div class="card-h"><div><h2>确认切割效果</h2>
-      <p class="muted" style="margin:0">在<b>原片时间条</b>上点每段播放确认；切点不对就<b>直接拖红线</b>调整。<b>确认之后才能开始混剪。</b></p></div>
+      <p class="muted" style="margin:0">在<b>原片时间条</b>上点每段播放确认；切点不对就<b>直接拖红线</b>、<b>加刀或删刀</b>调整。<b>确认之后才能开始混剪。</b></p></div>
       <span class="hint" id="rev-meta"></span></div>
     <div class="notice info"><b>怎么用：</b><ul>
       <li><b>点色块</b>＝播放确认。点任意一块，播放器<b>只播这一段</b>：进度条锁在本段内、拖不出去，到切线自动停——看切点是不是落在换人 / 话说完的地方。</li>
       <li><b>拖红线</b>＝改切点。红色竖线是切点，<b>用鼠标左右拖动</b>就能挪位置（不用填小数秒数）。边拖边看刀口前 / 后的画面，松手后下方各段片段会跟着一起变。</li>
+      <li><b>加刀 / 删刀</b>＝改段数。少切了一刀就点「<b>＋ 加一刀</b>」再点时间条上想切的位置；多切了一刀就点红线上的 <b>✕</b>。段数变了下面的表格会立刻告诉你够不够一致。</li>
       <li><b>先把所有原片都调好</b>，再在下方点一次「应用全部改动」——一次重切所有原片，不用每条都等一遍。下方已<b>展开全部片段</b>，可直接播放确认。</li></ul></div>
+    <div id="rev-align"></div>
     <div id="apply-bar" class="apply-bar">
       <span id="apply-info" class="hint">还没有改动切点。拖动任意原片的红线后可在这里统一应用。</span>
       <button class="btn primary" id="apply-all" disabled>应用全部改动</button>
@@ -776,16 +963,21 @@ function viewReview() {
 /* 顶部统一应用条：显示暂存了几条原片的改动，一次提交所有原片。 */
 function refreshApplyBar() {
   const bar = $('#apply-bar'); if (!bar) return;
-  const n = Object.keys(PENDING_CUTS).length;
   const names = Object.keys(PENDING_CUTS);
-  $('#apply-info').innerHTML = n
-    ? `<span class="need">👉 需要你操作：已暂存 ${n} 条原片的切点改动（${names.map(esc).join('、')}）。都调好后点右侧「应用全部改动」（约 40 秒）。</span>`
+  const n = names.length;
+  const exN = REV_EXCLUDE.size;
+  const changed = n > 0 || REV_EXCL_CHANGED;
+  const parts = [];
+  if (n) parts.push(`${n} 条原片的切点改动（${names.map(esc).join('、')}）`);
+  if (exN) parts.push(`勾了 ${exN} 条「不参与混剪」`);
+  $('#apply-info').innerHTML = changed
+    ? `<span class="need">👉 需要你操作：已暂存${parts.join('，')}。都调好后点右侧「应用全部改动」（约 40 秒）。</span>`
     : '还没有改动切点。拖动任意原片的红线后可在这里统一应用。';
-  const btn = $('#apply-all'); if (btn) btn.disabled = n === 0;
-  const undo = $('#apply-undo'); if (undo) undo.style.display = n ? '' : 'none';
+  const btn = $('#apply-all'); if (btn) btn.disabled = !changed;
+  const undo = $('#apply-undo'); if (undo) undo.style.display = changed ? '' : 'none';
   const hint = $('#confirm-hint');
-  if (hint) hint.textContent = n
-    ? `注意：还有 ${n} 条原片的切点改动没应用。请先点「应用全部改动」，再确认。`
+  if (hint) hint.textContent = changed
+    ? `注意：还有没应用的改动（${parts.join('，') || '切点'}）。请先点「应用全部改动」，再确认。`
     : '确认后进入混剪；如果想重切，需要新建任务。';
 }
 window.__refreshApplyBar = refreshApplyBar;
@@ -1031,14 +1223,17 @@ function bind() {
   // 统一应用所有暂存的切点改动（后端 drag_cuts 本来就支持一次传多条原片）
   on('#apply-all', async () => {
     const n = Object.keys(PENDING_CUTS).length;
-    if (!n) return;
-    await post(`/api/jobs/${j.id}/drag-cuts`, { cuts: PENDING_CUTS });
-    PENDING_CUTS = {};
-    toast(`已一次应用 ${n} 条原片的改动，正在重切（约 40 秒）`);
+    const exN = REV_EXCLUDE.size;
+    if (!n && !REV_EXCL_CHANGED) return;
+    await post(`/api/jobs/${j.id}/drag-cuts`, {
+      cuts: PENDING_CUTS, exclude_manual: [...REV_EXCLUDE],
+    });
+    PENDING_CUTS = {}; REV_EXCL_CHANGED = false;
+    toast(`已一次应用 ${n ? `${n} 条原片的改动` : ''}${n && exN ? '和' : ''}${exN ? `${exN} 条排除设置` : ''}，正在重切（约 40 秒）`);
     await loadJob(j.id); render();
   });
   on('#apply-undo', async () => {
-    PENDING_CUTS = {};
+    PENDING_CUTS = {}; REV_EXCL_CHANGED = false;
     toast('已撤销未应用的改动');
     render();   // 重新拉取原始切点渲染
   });
