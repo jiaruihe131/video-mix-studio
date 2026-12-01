@@ -34,9 +34,10 @@ function ensureApiBase(force = false) {
   if ((API_BASE && !force) || localHost) return true;
   const tip = prompt(
     (force ? '刚才没连上你电脑上的混剪工具。再填一次地址试试。\n\n' : '第一次使用，需要先连上你自己电脑上的混剪程序。\n\n') +
-    '先确认两件事：\n' +
-    '1. 已经把安装包交给 WorkBuddy 装好了\n' +
-    '2. WorkBuddy 已经帮你把混剪程序打开，而且还在运行\n\n' +
+    '还没装工具的话：先点「取消」，在网页上点「下载安装包（约 80 MB）」，把下载的文件交给 WorkBuddy 装好。\n\n' +
+    '已经装好的，确认两件事：\n' +
+    '1. WorkBuddy 已经帮你把混剪程序打开\n' +
+    '2. WorkBuddy 还在运行，用的时候别关掉\n\n' +
     '下面这个地址不用改，直接点「确定」就行。',
     API_BASE || 'http://localhost:8765');
   if (!tip) return false;
