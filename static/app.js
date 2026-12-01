@@ -181,7 +181,7 @@ function viewHome() {
       <ul>
         <li>自动识别换人点，刀口落在话说完、画面整刀切换的位置</li>
         <li>切完在网页上给你<b>原片时间条 + 每个片段</b>，你确认后才开始混剪</li>
-        <li>用时：一条 2 分钟的片子切割耗时约 2 分钟，建议一次性上传小于等于 15 条片</li>
+        <li>建议一次上传 5–15 条：条数越多，能拼出的不重复成片越多；太多则切割等待久</li>
       </ul>
       <div class="notice warn" style="margin:0"><b>前提：</b>这批原片的内容框架要基本一致（同样的段落顺序），否则拼出来内容不连贯。</div>
       <div class="cta"><button class="btn primary big">上传原片 →</button></div>
@@ -307,7 +307,8 @@ function viewRaw() {
   return `
   <div class="card">
     <div class="card-h"><div><h2>① 上传原片</h2>
-      <p class="muted" style="margin:0">至少 2 条，建议 5 条以上（每段的可替换版本越多，能排出的成片越多）。</p></div></div>
+      <p class="muted" style="margin:0">建议 5 条以上、15 条以下。<br>
+        <span class="hint">为什么：混剪是把每条原片的同一段互相替换，原片越多，每段能替换的版本就越多，能拼出的不重复成片也越多；但切割要一条条处理，条数太多等待会很久，所以建议一次别超过 15 条。</span></p></div></div>
     ${uploader('原片')}
   </div>
   <div class="card">
@@ -337,7 +338,7 @@ function viewRaw() {
     </details>
     <div class="row" style="margin-top:18px">
       <button class="btn primary big" id="go-split" ${(n >= 2 && j.framework_ack) ? '' : 'disabled'}>开始自动切割</button>
-      <span class="hint">${n < 2 ? '先上传至少 2 条原片' : !j.framework_ack ? '请先勾选上面的确认' : `共 ${n} 条原片，首次切割预计 ${splitEta(n)} 左右（转写文案最慢，视片长而定）`}</span>
+      <span class="hint">${n < 2 ? '少于 2 条没法互相替换，至少传 2 条；建议 5–15 条' : !j.framework_ack ? '请先勾选上面的确认' : `共 ${n} 条原片${n > 15 ? '（超过 15 条，切割等待会比较久）' : n < 5 ? '（建议再补到 5 条以上，成片选择更多）' : ''}，首次切割预计 ${splitEta(n)} 左右（转写文案最慢，视片长而定）`}</span>
     </div>
   </div>`;
 }
