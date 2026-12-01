@@ -861,16 +861,16 @@ function viewMix() {
   const advanced = MODELS.filter(m => m.kind === 'api');
   const modelCard = m => {
     const wb = m.kind === 'workbuddy';
-    const name = m.kind === 'local' ? '自动拼接（推荐先用这个）' : wb ? '让我电脑上的 WorkBuddy 给建议' : esc(m.name);
+    const name = m.kind === 'local' ? '自动拼接（推荐）' : wb ? '让我电脑上的 WorkBuddy 给建议' : esc(m.name);
     const desc = m.kind === 'local'
-      ? '不用任何设置，直接把片段拼成成片。出片快，效果稳定。'
-      : wb ? '让你电脑上的 WorkBuddy 帮忙看一下各段怎么接更好，建议会附在结果里；不用额外花钱。'
+      ? '不用任何设置，直接把片段拼成成片。出片快，效果稳定。一般就用这个。'
+      : wb ? '让你电脑上的 WorkBuddy 帮忙看一下各段怎么接更好，建议会附在结果里；不用额外花钱。想让接法更讲究再选它。'
       : esc(m.desc || '');
     return `<div class="model ${SEL_MODEL === m.id ? 'sel' : ''} ${m.configured ? '' : 'dis'}" data-model="${esc(m.id)}">
-      <div class="t"><b>${name}</b>${wb ? '<span class="badge ok">推荐</span>' : ''}${!m.configured && m.kind === 'workbuddy' ? '<span class="badge warn">未启用</span>' : ''}</div>
+      <div class="t"><b>${name}</b>${m.kind === 'local' ? '<span class="badge ok">推荐</span>' : ''}${!m.configured && m.kind === 'workbuddy' ? '<span class="badge warn">未启用</span>' : ''}</div>
       <p class="hint" style="margin:6px 0 0">${desc}</p></div>`;
   };
-  const dedupeVal = a ? a.dedupe : 40;
+  const dedupeVal = a ? a.dedupe : 50;
   const target0 = assessSuggest(a);
   return `
   <div class="card"><div class="card-h"><div><h2>要不要智能建议</h2>
@@ -885,9 +885,9 @@ function viewMix() {
     <div class="form" style="max-width:560px">
       <label>画面去重要求</label><select id="dedupe">
         <option value="40" ${dedupeVal == 40 ? 'selected' : ''}>40%（平台底线，条数最多）</option>
-        <option value="50" ${dedupeVal == 50 ? 'selected' : ''}>50%（稍稳一点）</option>
-        <option value="60" ${dedupeVal == 60 ? 'selected' : ''}>60%（更稳）</option>
-        <option value="75" ${dedupeVal == 75 ? 'selected' : ''}>75%（最稳，条数较少）</option></select>
+        <option value="50" ${dedupeVal == 50 ? 'selected' : ''}>50%（推荐，默认选它）</option>
+        <option value="60" ${dedupeVal == 60 ? 'selected' : ''}>60%（更稳，条数少一些）</option>
+        <option value="75" ${dedupeVal == 75 ? 'selected' : ''}>75%（最稳，条数最少）</option></select>
       <label>画面怎么切</label><select id="mode"><option value="cut">直接切（快，推荐）</option><option value="fade">柔和过渡（慢很多）</option></select>
     </div>
     <div class="row" style="margin-top:14px"><button class="btn" id="do-assess">看看能出多少条</button>
