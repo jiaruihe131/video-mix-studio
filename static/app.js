@@ -538,7 +538,7 @@ function revSegCounts() {
 function revAlignInfo() {
   const counts = revSegCounts();
   const live = (REV_ITEMS || []).filter(it => !REV_EXCLUDE.has(it.name));
-  if (!live.length) return { counts, majority: 0, oddNames: new Set(), live };
+  if (!live.length) return { counts, majority: 0, oddNames: new Set(), live, joiners: [] };
   const tally = {};
   live.forEach(it => { tally[counts[it.name]] = (tally[counts[it.name]] || 0) + 1; });
   let majority = null;
@@ -546,7 +546,9 @@ function revAlignInfo() {
     if (majority === null || tally[k] > tally[majority]) majority = k;
   });
   const oddNames = new Set(live.filter(it => counts[it.name] !== majority).map(it => it.name));
-  return { counts, majority, oddNames, live };
+  // 真正参与混剪的：段数 = 多数段数的那些（少数派自动排除，这跟后端一套口径）
+  const joiners = live.filter(it => counts[it.name] === majority);
+  return { counts, majority, oddNames, live, joiners };
 }
 
 /* 顶部「段数一致性」面板 + 每条原片的状态角标 */
@@ -562,7 +564,7 @@ function refreshAlignBar() {
       st.innerHTML = `<span class="badge">不参与混剪</span> <span class="muted">${n} 段</span>`;
       st.className = 'rev-state dim';
     } else if (info.oddNames.has(nm)) {
-      st.innerHTML = `<span class="badge bad">段数不一致</span> <span class="muted">${n} 段（多数 ${info.majority} 段）</span>`;
+      st.innerHTML = `<span class="badge bad">段数不一致</span> <span class="muted">${n} 段（多数 ${info.majority} 段）· 不参与混剪</span>`;
       st.className = 'rev-state warn';
     } else {
       st.innerHTML = `<span class="muted">${n} 段</span>`;
@@ -572,24 +574,29 @@ function refreshAlignBar() {
   if (!REV_ITEMS.length) { box.innerHTML = ''; return; }
   const rows = REV_ITEMS.map(it => {
     const n = info.counts[it.name] || 0;
-    let st = '正常', cls = '';
+    let st = '参与混剪', cls = '';
     if (REV_EXCLUDE.has(it.name)) { st = '你勾了「不参与混剪」'; cls = 'dim'; }
     else if (info.oddNames.has(it.name)) {
       const diff = n - info.majority;
-      st = `段数不一致，${diff > 0 ? '多' : '少'} ${Math.abs(diff)} 刀`;
+      st = `段数不一致，${diff > 0 ? '多' : '少'} ${Math.abs(diff)} 刀 → 不参与混剪`;
       cls = 'bad';
     }
     return `<tr><td>${esc(it.name)}</td><td>${n} 段</td><td class="${cls}">${st}</td></tr>`;
   }).join('');
-  const bad = info.oddNames.size > 0;
-  box.innerHTML = `<div class="notice ${bad ? 'bad' : 'ok'}">
-    <b>${bad ? '段数还不一致，混剪不能开始' : '段数已统一，可以进入混剪'}</b>
+  const odd = info.oddNames.size;
+  const enough = info.joiners.length >= 2;
+  const title = enough
+    ? (odd ? `可以进入混剪：参与混剪的 ${info.joiners.length} 条都是 ${info.majority} 段`
+            : `段数已统一（每条 ${info.majority} 段），可以进入混剪`)
+    : `参与混剪的原片只有 ${info.joiners.length} 条，太少了（至少要 2 条才能互相替换）`;
+  box.innerHTML = `<div class="notice ${enough ? (odd ? 'warn' : 'ok') : 'bad'}">
+    <b>${title}</b>
     <div class="hint" style="margin:4px 0 8px">混剪是按段位一一替换的（A 段换 A 段、B 段换 B 段），
-      所以<b>每条原片必须切出同样多的段</b>${bad ? `。现在多数是 ${info.majority} 段` : `（${info.majority} 段）`}。</div>
+      所以<b>参与混剪的原片必须切出同样多的段</b>。段数不一样的那几条会被自动排除、不参与混剪。</div>
     <table class="mini-tbl"><tr><th>原片</th><th>段数</th><th>状态</th></tr>${rows}</table>
-    ${bad ? `<div class="hint">改法：在那条原片上点「＋ 加一刀」补上缺的刀，或点红线上的 ✕ 删掉多的刀；
-      改完点页面顶部「应用全部改动」，段数一致后会自动全部纳入混剪。
-      不想改就勾上「不参与混剪」，它会被跳过。</div>` : ''}
+    ${odd ? `<div class="hint">想把被排除的用上：在那条原片上点「＋ 加一刀」补上缺的刀，或点红线上的 ✕ 删掉多的刀，
+      改成和多数一样，点页面顶部「应用全部改动」后就会自动全部纳入。
+      不想改就让它排除着，混剪照常能做。</div>` : ''}
   </div>`;
 }
 
