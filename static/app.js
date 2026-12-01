@@ -845,8 +845,9 @@ function doneView() {
     <a class="btn primary" href="${apiUrl(`/api/jobs/${JOB.id}/download`)}">打包下载全部</a></div></div>
     ${m.llm_error ? `<div class="notice warn">所选模型调用失败（${esc(m.llm_error)}），已自动改用内置规则引擎，成片不受影响。</div>` : ''}
     ${m.advice ? `<div class="notice info"><b>模型评审意见</b><div style="white-space:pre-wrap;margin-top:6px">${esc(m.advice)}</div></div>` : ''}
-    ${m.limit ? `<div class="notice info"><b>这是样片。</b>满意的话，回到上一步取消勾选「先只出 3 条」，再点开始混剪出全部。
-      <div class="row" style="margin-top:8px"><button class="btn primary sm" id="again">继续出全部</button></div></div>` : ''}
+    ${m.limit ? `<div class="notice warn" style="border-color:#fedf89"><b>这只是 3 条样片，还没批量出全部。</b>
+      <div class="need" style="margin-top:6px">👉 需要你操作：先看下面的样片效果。满意了就点下面按钮，直接把剩下的补出来（已出的样片不会重做）。</div>
+      <div class="row" style="margin-top:10px"><button class="btn primary big" id="again">继续出全部（共 ${m.target || '—'} 条）</button></div></div>` : ''}
     <div class="outgrid" id="outgrid"><p class="muted">加载中…</p></div>
     <div class="notice info" style="margin-top:14px"><b>这批片段还能反复用。</b>想再出一版（换条数 / 换去重口径 / 换模型），点下面按钮回到混剪页，<b>不用重新上传、不用重新切割</b>。
       <div class="row" style="margin-top:8px"><button class="btn" id="reuse">用这批片段重新混剪 →</button></div>
