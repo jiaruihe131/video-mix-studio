@@ -71,17 +71,22 @@ const api = async (path, opt = {}) => {
 const post = (p, b = {}) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-/* 连不上本机工具时，别再把英文 Failed to fetch 丢给客户。直接给他能照做的步骤。 */
+/* 连不上本机工具时，别再把英文 Failed to fetch 丢给客户。直接给他能照做的步骤。
+   ⚠️ 2026-12-02 用户反馈（「我电脑里有安装包啊……」）：
+      原来第 1 步就是「先下载安装包」，默认客户没装 →
+      客户明明早就装好了，看到这句话反而困惑。
+      改成：**主推「让 WorkBuddy 重启工具」**（绝大多数情况只是工具没开着），
+      把「重新安装」降级成第 3 步的兜底。 */
 function showConnectError(msg) {
   const box = $('#connect-alert'); if (!box || box.dataset.on) return;
   box.dataset.on = '1';
   box.className = 'connect-alert';
   box.innerHTML = `<b>⚠️ ${esc(msg || CONNECT_TIP)}</b>
-    <div style="margin-top:6px">👉 <span class="need">需要你操作：</span>按下面三步做完，再点「重新连接」。</div>
+    <div style="margin-top:6px">👉 <span class="need">需要你操作：</span>先让 WorkBuddy 把工具重启一下（大多数情况是工具没开着，不是没装）。</div>
     <ol>
-      <li>如果你还没装工具，先${setupLink('下载安装包（约 80 MB）')}，在 WorkBuddy 里把这个文件发给他，让他装好。</li>
-      <li>打开电脑上的 WorkBuddy，跟他说一句<b>「混剪工具连不上，帮我修一下」</b>。等他说弄好了，<b>用的时候别把他关掉</b>。</li>
+      <li>打开电脑上的 WorkBuddy，跟他说一句<b>「混剪工具连不上了，帮我重启一下」</b>。他重启好之后，<b>用的时候别把他关掉</b>。</li>
       <li>回到这个网页，点下面的「重新连接」。首次弹窗里的地址不用改，直接点「确定」。</li>
+      <li>重启完还是连不上？说明工具装坏了：${setupLink('下载安装包（约 80 MB）')}，在 WorkBuddy 里把这个文件发给他，说一句<b>「重新安装混剪工具」</b>，他覆盖装一下就好（你上传的视频不会丢）。</li>
     </ol>
     <div style="margin-top:8px">WorkBuddy 也修不好？<b>不用自己折腾</b>，点下面按钮把情况复制下来，发给你的对接人，他来帮你处理。</div>
     <div class="row"><button class="btn primary sm" id="conn-retry">重新连接</button><button class="btn sm" id="conn-reset">地址不对，重新填</button><button class="btn sm" id="conn-copy">复制情况，发给对接人</button></div>`;
@@ -451,13 +456,17 @@ function viewHome() {
     }
   }).catch(() => { });
   if (IS_CLOUD) {
+    // ⚠️ 2026-12-02 用户反馈（「我电脑里有安装包啊……」）：
+    //    原来第 2 步就是「下载安装包」，默认客户没装 → 已装的老客户看着困惑。
+    //    改成：**先说「让 WorkBuddy 把工具打开」**（已装客户的唯一动作），
+    //    「还没装」降级成第 2 步的括号补充。
     $('#cloud-guide').innerHTML = `<div class="notice warn" style="margin:0 0 18px">
-      <b>先在自己电脑上把工具装好，这个网页才能用。</b><br>
-      这个网页只是个操作窗口，真正干活的软件装在你自己电脑里——<b>视频不会上传到网上，全在你自己电脑上处理</b>。第一次用，按下面三步准备一次就行：
+      <b>这个网页只是操作窗口，真正干活的软件装在你自己电脑上——<b>视频不会上传到网上，全在你自己电脑上处理</b>。</b><br>
+      按下面几步准备一次就行：
       <ol style="margin:10px 0 0;padding-left:20px;line-height:1.9">
+        <li><b>让 WorkBuddy 把工具打开</b>：跟他说一声要开始用混剪工具（或者「帮我重启一下混剪工具」），他会帮你启动。<b>用的时候别把他关掉。</b></li>
+        <li><b>（如果他说什么都没装）</b>${setupLink('点这里下载安装包（约 80 MB）')}，下载的文件叫 <b>setup.zip</b>，在 WorkBuddy 里发给他，让他装好。<b>这一步没做，后面切视频、做混剪都没法用。</b></li>
         <li><b>用 Chrome 或 Edge 打开这个网页</b>：第一次会弹个小窗口问你一个地址，<b>那个地址不用改，直接点「确定」就行</b>，以后就不用再填了。</li>
-        <li><b>把安装包交给 WorkBuddy</b>：${setupLink('点这里下载安装包（约 80 MB）')}，下载下来的文件叫 <b>setup.zip</b>，把它在你电脑的 WorkBuddy 里发给他，让他帮你装好。<b>这一步没做，后面切视频、做混剪都没法用。</b></li>
-        <li><b>让 WorkBuddy 把工具打开</b>：跟他说一声要开始用混剪工具，他会帮你启动。<b>用的时候别把他关掉。</b>然后回到这个网页上传视频、确认切点、开始混剪。</li>
       </ol>
       <b>切视频、做混剪这些活，都是 WorkBuddy 在你电脑上帮你干。</b>你在网页上传视频、确认切点、选好要怎么剪，然后按页面提示回到 WorkBuddy 说一句话，他就开始干活，做完网页上会自己冒出新结果。
     </div>`;
