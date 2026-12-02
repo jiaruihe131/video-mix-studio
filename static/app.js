@@ -360,6 +360,9 @@ async function viewJob(id) {
 function backStep(j) {
   if (j.stage === 'done') return { label: '返回上一步，重新混剪', act: 'reuse' };
   if (j.stage === 'error') return { label: '返回上一步，重新调整', act: 'cancel' };
+  // 复核页也要能退回切割第一步 —— 客户看完切点不满意时，
+  // 顺手写一句「哪里没剪好」，我（WorkBuddy）照着改再重切。
+  if (j.stage === 'review') return { label: '返回上一步，重新切割', act: 'back-cut' };
   return null;
 }
 function render() {
@@ -447,6 +450,11 @@ function viewRaw() {
       </div>
       <p class="hint">第一次一般不用填。看过切割结果后，再来这里指定。</p>
     </details>
+    <div class="fbblock" id="fbblock" style="display:none">
+      <label><b class="need">你上次的问题（我会照着改）</b></label>
+      <div class="fb-prev" id="fb-prev"></div>
+      <textarea id="fb-again" rows="3" placeholder="补充说明（可选）：这次想怎么改"></textarea>
+    </div>
     <div class="row" style="margin-top:18px">
       <button class="btn primary big" id="go-split" ${(n >= 2 && j.framework_ack) ? '' : 'disabled'}>开始自动切割</button>
       <span class="hint">${n < 2 ? '少于 2 条没法互相替换，至少传 2 条；建议 5–15 条' : !j.framework_ack ? '请先勾选上面的确认' : `共 ${n} 条原片${n > 15 ? '（超过 15 条，切割等待会比较久）' : n < 5 ? '（建议再补到 5 条以上，成片选择更多）' : ''}，首次切割预计 ${splitEta(n)} 左右（转写文案最慢，视片长而定）`}</span>
@@ -949,6 +957,7 @@ async function viewReviewLoad() {
       再点顶部「应用全部改动」——一致后会自动全部纳入。<b>②</b> 点顶部「重新切割」，
       回到第一步把「切成几段」改成和大多数一样的段数，整批重切——<b>推荐这个</b>，一次到位、每条段长也均衡。</div>`;
   if (warn) $('#rev-warn').innerHTML = warn;
+  refreshFeedbackBox(d);
   box.querySelectorAll('[data-excl]').forEach(ck => ck.onchange = () => {
     const nm = ck.getAttribute('data-excl');
     if (ck.checked) REV_EXCLUDE.add(nm); else REV_EXCLUDE.delete(nm);
@@ -956,6 +965,34 @@ async function viewReviewLoad() {
     refreshAlignBar();
     if (typeof window.__refreshApplyBar === 'function') window.__refreshApplyBar();
   });
+}
+
+/* ── 反馈区：把「机器发现的问题」自动列出来，客户补一句人话 ──
+   为什么要自动列：客户看图能看出「哪儿不对」但不一定说得清是哪一刀。
+   机器这边知道「哪几刀切不开」「哪几条段数不齐」「客户勾了不参与」，
+   自动列出来 + 客户自己写的那句，一起交给我，我就不用再反推了。 */
+function refreshFeedbackBox(d) {
+  const box = $('#fb-auto');
+  if (!box) return;
+  const bits = [];
+  if (d.guard_fail && d.guard_fail.length) {
+    bits.push(`机器发现 ${d.guard_fail.length} 刀自动切不开：`
+      + d.guard_fail.map(r => `${r.name} 第${r.cut_no}刀(${(+r.original).toFixed(1)}s)`).join('、'));
+  }
+  if (d.dropped && d.dropped.length) {
+    bits.push(`段数和大多数不一样、已被排除：${d.dropped.join('、')}`);
+  }
+  if (d.verify_ok === false) bits.push('接缝验证发现问题（有片段接不上）');
+  const man = [...REV_EXCLUDE];
+  if (man.length) bits.push(`你勾了不参与混剪：${man.join('、')}`);
+  const obj = [...Object.keys(PENDING_CUTS)];
+  if (obj.length) bits.push(`你已改过切点：${obj.join('、')}`);
+  box.innerHTML = bits.length
+    ? `<div class="fb-auto-title">自动查出来的问题（不用你重复说）：</div>`
+      + bits.map(b => `<div class="fb-auto-item">· ${esc(b)}</div>`).join('')
+    : `<div class="fb-auto-title">机器这边没查出问题。哪里不对就写哪里，我照着改。</div>`;
+  const ta = $('#fb-text');
+  if (ta && !ta.value && d.feedback) ta.value = d.feedback;
 }
 function viewReview() {
   PENDING_CUTS = {};   // 进入确认页先清空暂存
@@ -973,6 +1010,17 @@ function viewReview() {
       <li><b>加刀 / 删刀</b>＝改段数。少切了一刀就点「<b>＋ 加一刀</b>」再点时间条上想切的位置；多切了一刀就点红线上的 <b>✕</b>。段数变了下面的表格会立刻告诉你够不够一致。</li>
       <li><b>先把所有原片都调好</b>，再在下方点一次「应用全部改动」——一次重切所有原片，不用每条都等一遍。下方已<b>展开全部片段</b>，可直接播放确认。</li></ul></div>
     <div id="rev-align"></div>
+    <div class="feedback-box">
+      <div class="fb-head"><b class="need">👉 有没剪好的地方？写一句，我照着改</b>
+        <span class="hint">不用描述技术细节，说「哪个位置、什么问题」就行。比如「第 2 条片子 45 秒那刀，话没说完就断了」。</span></div>
+      <div class="fb-auto" id="fb-auto"></div>
+      <textarea id="fb-text" rows="3" placeholder="例：11-26-3.mp4 的第 3 刀（55 秒）切早了，人还在说话；11-26-4 整体段数比别的少一刀。"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="btn sm" id="fb-save">只保存反馈</button>
+        <button class="btn sm" id="fb-back">写好了，退回切割这步</button>
+        <span class="hint" id="fb-hint"></span>
+      </div>
+    </div>
     <div id="apply-bar" class="apply-bar">
       <span id="apply-info" class="hint">还没有改动切点。拖动任意原片的红线后可在这里统一应用。</span>
       <button class="btn primary" id="apply-all" disabled>应用全部改动</button>
@@ -984,7 +1032,7 @@ function viewReview() {
   <div class="card">
     <label class="check" id="ck-wrap"><input type="checkbox" id="ck-ok">
       <span><b class="need">👉 需要你确认：勾选这里，才能进入混剪</b><br>
-      <span class="hint" id="confirm-hint">确认后进入混剪；如果想重切，需要新建任务。</span></span></label>
+      <span class="hint" id="confirm-hint">确认后进入混剪；如果想重切，点上面的「退回切割这步」。</span></span></label>
     <div class="row" style="margin-top:12px">
       <button class="btn primary big" id="do-confirm" disabled>确认，进入混剪</button>
       <button class="btn" id="resplit">重新切割（调整参数）</button></div>
@@ -1228,6 +1276,15 @@ function bind() {
   on('#back-step', async () => {
     const t = backStep(j);
     if (!t) return;
+    if (t.act === 'back-cut') {
+      // 退回切割第一步：先把手写的反馈存上去，再退回。
+      // 这样我（WorkBuddy）在日志里能同时看到「客户说哪儿不好」和「本次参数」。
+      const fb = ($('#fb-text') || {}).value || '';
+      await post(`/api/jobs/${j.id}/feedback`, { text: fb, back_to_cut: true });
+      await loadJob(j.id); render();
+      toast('已退回切割这步。你的反馈已记下，改完参数点「开始自动切割」就行');
+      return;
+    }
     await post(`/api/jobs/${j.id}/${t.act}`);
     await loadJob(j.id); render();
     toast(t.act === 'reuse' ? '已回到选模型这步，片段不用重做' : '已退回，可以重新调整');
@@ -1255,6 +1312,16 @@ function bind() {
   });
   // 「切成几段」按钮组
   const segpick = $('#segpick');
+  // 上次的反馈：显示出来，客户能接着说
+  const fbblock = $('#fbblock');
+  if (fbblock) {
+    const prev = (j.feedback || '').trim();
+    if (prev) {
+      fbblock.style.display = '';
+      const pv = $('#fb-prev');
+      if (pv) pv.textContent = prev;
+    }
+  }
   if (segpick) {
     segpick.onclick = (e) => {
       const b = e.target.closest('.segbtn');
@@ -1277,10 +1344,15 @@ function bind() {
   }
   on('#go-split', async () => {
     localStorage.setItem('mix_busy_start_' + j.id, String(Date.now()));   // 已用时计时起点
+    // 反馈：上次的反馈 + 这次补充说明，一起带走
+    const again = (($('#fb-again') || {}).value || '').trim();
+    const prev = (j.feedback || '').trim();
+    const fb = [prev, again].filter(Boolean).join('\n补充：');
     await post(`/api/jobs/${j.id}/split`, {
       include: ($('#inc') || {}).value || '',
       exclude: ($('#exc') || {}).value || '',
       segments: +(($('#segs') || {}).value || 0),
+      feedback: fb,
     });
     await loadJob(j.id); render();
   });
@@ -1303,6 +1375,18 @@ function bind() {
     render();   // 重新拉取原始切点渲染
   });
 
+  // ── 反馈区 ──
+  const fbText = () => (($('#fb-text') || {}).value || '').trim();
+  on('#fb-save', async () => {
+    await post(`/api/jobs/${j.id}/feedback`, { text: fbText() });
+    toast('反馈已记下。我（WorkBuddy）看到后会照着改。');
+  });
+  on('#fb-back', async () => {
+    await post(`/api/jobs/${j.id}/feedback`, { text: fbText(), back_to_cut: true });
+    await loadJob(j.id); render();
+    toast('已退回切割这步，反馈也带上了。改完参数点「开始自动切割」就行');
+  });
+
   // 确认闸门
   const ck = $('#ck-ok');
   if (ck) ck.onchange = () => { $('#do-confirm').disabled = !ck.checked; $('#ck-wrap').classList.toggle('on', ck.checked); };
@@ -1310,7 +1394,13 @@ function bind() {
     if (Object.keys(PENDING_CUTS).length) { toast('还有没应用的切点改动，请先点「应用全部改动」', true); return; }
     await post(`/api/jobs/${j.id}/confirm`); await loadJob(j.id); render(); toast('已确认，可以开始混剪');
   });
-  on('#resplit', async () => { await post(`/api/jobs/${j.id}/cancel`); JOB.stage = 'created'; JOB.framework_ack = true; render(); });
+  on('#resplit', async () => {
+    // 退回切割第一步前，先把手写的反馈存上去（客户可能没点「写好了，退回」）
+    const fb = ($('#fb-text') || {}).value || '';
+    if (fb.trim()) await post(`/api/jobs/${j.id}/feedback`, { text: fb });
+    await post(`/api/jobs/${j.id}/cancel`);
+    JOB.stage = 'created'; JOB.framework_ack = true; render();
+  });
 
   on('#do-check', async () => { await post(`/api/jobs/${j.id}/check-packed`); await loadJob(j.id); render(); });
   on('#to-mix', async () => { await loadJob(j.id); render(); });
