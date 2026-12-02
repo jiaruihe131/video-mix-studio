@@ -141,6 +141,41 @@ const splitEta = n => fmtT(n * 300 + 60);
    ≈ 7 分半。切点如果大改导致 ASR 缓存失效，转写要回到 3 分钟 → 最坏约 11 分钟。
    取中间值给客户看，别再报「26 分钟」吓唬人。 */
 const recutEta = n => fmtT(n * 90 + 150);
+
+/* 环境检查：缺「声纹组件」时**必须在客户点开始之前**就告诉他。
+   教训（2026-12-02）：环境提示原来只在首页显示，客户一进任务页就看不到，
+   于是点了「开始自动切割」干等 15 分钟 —— 实际上一条都没跑成
+   （后台在无限重启崩溃的子进程）。现在切割第一步也拦一道。 */
+
+/* 「复制安装指令」：两处都要能用（首页 + 切割第一步），指令写具体一点，
+   免得客户复制过去我还得再问一遍。 */
+function bindEnvFix(sel) {
+  const fix = $(sel);
+  if (!fix) return;
+  fix.onclick = () => {
+    const text = '请帮我装好混剪工具的运行组件：\n'
+      + '1）必须装的：声纹组件（识别「哪里换了人」要用，原片自动切割没它跑不了；约 200MB，别装显卡版）\n'
+      + '2）建议装的：文案转写组件（用来检查「话说完没有」，不影响能不能用）\n'
+      + '3）视频处理组件 ffmpeg\n'
+      + '装好后刷新网页，我再点「开始自动切割」。装之前别点开始，点了我这边会直接失败。';
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('已复制，发给 WorkBuddy 就行'), () => fallbackCopy(text));
+    else fallbackCopy(text);
+  };
+}
+function envWarnBlock() {
+  if (!ENV) return '';
+  const miss = [];
+  if (!ENV.voice) miss.push('声纹组件（认出哪里换了人要用，原片入口必需）');
+  if (!ENV.ffmpeg) miss.push('视频处理组件（ffmpeg）');
+  if (!miss.length) return '';
+  return `<div class="notice bad" style="margin:12px 0 0">
+    <b class="need">⚠️ 你的电脑还缺组件，现在开始切会失败</b>
+    <div style="margin-top:6px">缺：${miss.map(esc).join('；')}</div>
+    <div class="hint" style="margin-top:6px">这不是网页的问题，是这台电脑上少装了一个组件。
+      先让 WorkBuddy 把它装上（约 200MB，装一次就好），再回来点「开始自动切割」。</div>
+    <div class="row" style="margin-top:10px"><button class="btn sm" id="env-fix2">复制安装指令，发给 WorkBuddy</button></div>
+  </div>`;
+}
 const L = i => String.fromCharCode(65 + i);
 
 /* ── 区间锁定播放器 ───────────────────────────────────────────────
@@ -312,12 +347,7 @@ function viewHome() {
     $('#home-env').innerHTML = miss.length
       ? `<div class="notice warn" style="margin-top:18px">运行环境缺少：${miss.map(esc).join('；')}。让 WorkBuddy 装好组件后刷新这个网页。<div class="row" style="margin-top:8px"><button class="btn sm" id="env-fix">复制安装指令，发给 WorkBuddy</button></div></div>`
       : `<p class="hint" style="margin-top:16px">运行环境正常 · 可用磁盘 ${e.free_gb} GB · ${e.cpu} 核</p>`;
-    const fix = $('#env-fix');
-    if (fix) fix.onclick = () => {
-      const text = '请帮我装好混剪工具的运行组件：ffmpeg、文案转写组件，以及声纹组件（原片入口自动找换人点需要，约 1.5GB）。装好后告诉我，我会刷新网页。';
-      if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('已复制，发给 WorkBuddy 就行'), () => fallbackCopy(text));
-      else fallbackCopy(text);
-    };
+    bindEnvFix('#env-fix');
   }).catch(() => { });
   if (IS_CLOUD) {
     $('#cloud-guide').innerHTML = `<div class="notice warn" style="margin:0 0 18px">
@@ -348,6 +378,9 @@ async function viewJob(id) {
   stopPoll();
   await loadJob(id);
   MODELS = await api('/api/models');
+  // 环境检查要在**任何页面**都拿到，不能只在首页 —— 客户直接打开任务链接进来时，
+  // 看不到「缺声纹组件」就会点开始，然后白等十几分钟。
+  if (!ENV) { try { ENV = await api('/api/env'); } catch (_) { } }
   render();
   POLL = setInterval(async () => {
     try {
@@ -385,6 +418,8 @@ function render() {
   app.innerHTML = head + stepsBar(j) + body;
   $('#back').onclick = viewHome;
   bind();
+  bindEnvFix('#env-fix2');     // 切割第一步的环境提示按钮
+  bindEnvFix('#env-fix3');     // 正在切割页（缺组件跑不起来时）
   updateNavBadge();
 }
 
@@ -460,6 +495,7 @@ function viewRaw() {
       <div class="fb-prev" id="fb-prev"></div>
       <textarea id="fb-again" rows="3" placeholder="补充说明（可选）：这次想怎么改"></textarea>
     </div>
+    ${envWarnBlock()}
     <div class="row" style="margin-top:18px">
       <button class="btn primary big" id="go-split" ${(n >= 2 && j.framework_ack) ? '' : 'disabled'}>开始自动切割</button>
       <span class="hint">${n < 2 ? '少于 2 条没法互相替换，至少传 2 条；建议 5–15 条' : !j.framework_ack ? '请先勾选上面的确认' : `共 ${n} 条原片${n > 15 ? '（超过 15 条，切割等待会比较久）' : n < 5 ? '（建议再补到 5 条以上，成片选择更多）' : ''}，${j.has_cache ? `这批原片上次切过，这次重切预计 ${recutEta(n)} 左右（转写文案有缓存，只重跑识别和切段；最坏情况切点全变要 11 分钟）` : `首次切割预计 ${splitEta(n)} 左右（转写文案最慢，视片长而定）`}`}</span>
@@ -479,8 +515,17 @@ function uploader(kind) {
 }
 
 function busyCard(title, sub, eta, action) {
+  // ⚠️ 已经在跑，但发现缺组件 → 明确告诉客户「这条跑不起来，点取消」，别让他干等。
+  const stuck = (ENV && !ENV.voice && JOB.stage === 'splitting')
+    ? `<div class="notice bad" style="margin:12px 0 4px">
+        <b class="need">⚠️ 这条任务其实跑不起来：你的电脑缺「声纹组件」</b>
+        <div class="hint" style="margin-top:6px">它会一直显示「识别换人点」但一条都切不出来（2026-12-02 修好，之前要白等很久才报错）。
+          请先点下面的「取消」，让 WorkBuddy 把组件装上（约 200MB），再重新开始。</div>
+        <div class="row" style="margin-top:8px"><button class="btn sm" id="env-fix3">复制安装指令，发给 WorkBuddy</button></div>
+      </div>` : '';
   return `<div class="card"><h2><span class="spin"></span>${esc(title)}</h2>
     <p class="muted" style="margin:0">${esc(sub)}</p>
+    ${stuck}
     ${action ? `<div class="notice bad" style="margin:12px 0 4px"><span class="need">👉 需要你操作：${esc(action)}</span></div>` : ''}
     ${eta ? `<div class="notice info" style="margin:12px 0 4px"><b>预计耗时：</b>${esc(eta)}。页面显示「已用时间」和当前步骤，不用干等；处理完会自动进入下一步。</div>` : ''}
     <div class="progress ind"><i></i></div>
