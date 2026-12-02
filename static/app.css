@@ -222,6 +222,16 @@ h3{font-size:14px;margin:0 0 4px;font-weight:600}
 .form input,.form select{width:100%;border:1px solid var(--line2);border-radius:8px;padding:8px 11px;font:inherit;background:#fff}
 .form input:focus,.form select:focus{outline:2px solid var(--brand-bg);border-color:var(--brand)}
 
+/* 「切成几段」按钮组 */
+.segblock{margin-top:16px;padding:14px 16px;border:1px solid var(--line2);border-radius:8px;background:var(--bg)}
+.segpick{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 10px}
+.segbtn{border:1px solid var(--line2);background:#fff;color:var(--fg);border-radius:8px;
+  padding:8px 14px;font:inherit;font-size:13.5px;cursor:pointer;min-width:64px}
+.segbtn:hover{border-color:var(--brand);background:var(--brand-bg)}
+.segbtn.on{border-color:var(--brand);background:var(--brand);color:#fff;font-weight:600}
+#seglabel{display:block;margin-bottom:8px}
+#seghint{margin:0}
+
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:6px 0 4px}
 .kpi{background:var(--bg);border-radius:8px;padding:12px 14px}
 .kpi .n{font-size:24px;font-weight:600;line-height:1.2}
