@@ -136,6 +136,11 @@ const fmtT = s => { s = Math.round(s); return s >= 60 ? Math.floor(s / 60) + ' �
 /* 切割耗时预估：首次切割的瓶颈是「转写文案」(ASR medium)，本地实测 40s 短片单条约 4~5 分钟，
    识别约 35s/条。缓存命中的重复切割会快很多，但首次必须按未缓存算，否则严重低估。 */
 const splitEta = n => fmtT(n * 300 + 60);
+/* 重切（这批原片上次切过，ASR 分片缓存还在）：
+   实测 5 条 130 秒竖屏原片 = 识别 2分04 + 转写 3秒（缓存）+ 校准 1分31 + 切段 3分13 + 验证 40秒
+   ≈ 7 分半。切点如果大改导致 ASR 缓存失效，转写要回到 3 分钟 → 最坏约 11 分钟。
+   取中间值给客户看，别再报「26 分钟」吓唬人。 */
+const recutEta = n => fmtT(n * 90 + 150);
 const L = i => String.fromCharCode(65 + i);
 
 /* ── 区间锁定播放器 ───────────────────────────────────────────────
@@ -397,12 +402,12 @@ function viewRaw() {
   const nFiles = (j.files || []).length;
   if (s === 'queued') return busyCard('已投递，等待 WorkBuddy',
     '任务已交给本机 WorkBuddy，它会完成切割。本页面会自动更新。',
-    `${nFiles} 条原片，首次切割约 ${splitEta(nFiles)}（含转写文案，这一步最慢）；需先在 WorkBuddy 里触发`,
+    `${nFiles} 条原片，${j.has_cache ? `重切约 ${recutEta(nFiles)}（转写有缓存）` : `首次切割约 ${splitEta(nFiles)}（含转写文案，这一步最慢）`}；需先在 WorkBuddy 里触发`,
     '打开本机 WorkBuddy，说一句「处理混剪任务」');
   if (s === 'recutting') return busyCard('只重切片段', '识别结果不变，只按新切点重切片段 + 验证接缝',
     `约 40 秒（一次重切全部改动过的原片）`);
   if (s === 'splitting') return busyCard('正在自动切割', '识别换人点 → 转写文案（最慢） → 校准刀口 → 切段 → 逐帧验证。切完你确认后，下一步才轮到「选模型混剪」',
-    `${nFiles} 条原片，首次切割约 ${splitEta(nFiles)}。转写文案最耗时；同一批片重复切割会快很多。实际随片长浮动`);
+    `${nFiles} 条原片，${j.has_cache ? `这次重切约 ${recutEta(nFiles)}（转写文案有缓存，只重跑识别和切段）` : `首次切割约 ${splitEta(nFiles)}。转写文案最耗时；同一批片重复切割会快很多`}。实际随片长浮动`);
   if (s === 'review') return viewReview();
   if (s === 'ready' || s === 'mixing' || s === 'done') return viewMix();
   const n = j.files.length;
@@ -457,7 +462,7 @@ function viewRaw() {
     </div>
     <div class="row" style="margin-top:18px">
       <button class="btn primary big" id="go-split" ${(n >= 2 && j.framework_ack) ? '' : 'disabled'}>开始自动切割</button>
-      <span class="hint">${n < 2 ? '少于 2 条没法互相替换，至少传 2 条；建议 5–15 条' : !j.framework_ack ? '请先勾选上面的确认' : `共 ${n} 条原片${n > 15 ? '（超过 15 条，切割等待会比较久）' : n < 5 ? '（建议再补到 5 条以上，成片选择更多）' : ''}，首次切割预计 ${splitEta(n)} 左右（转写文案最慢，视片长而定）`}</span>
+      <span class="hint">${n < 2 ? '少于 2 条没法互相替换，至少传 2 条；建议 5–15 条' : !j.framework_ack ? '请先勾选上面的确认' : `共 ${n} 条原片${n > 15 ? '（超过 15 条，切割等待会比较久）' : n < 5 ? '（建议再补到 5 条以上，成片选择更多）' : ''}，${j.has_cache ? `这批原片上次切过，这次重切预计 ${recutEta(n)} 左右（转写文案有缓存，只重跑识别和切段；最坏情况切点全变要 11 分钟）` : `首次切割预计 ${splitEta(n)} 左右（转写文案最慢，视片长而定）`}`}</span>
     </div>
   </div>`;
 }
