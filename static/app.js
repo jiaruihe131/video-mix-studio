@@ -1230,10 +1230,16 @@ function dedupeNotice(m) {
 }
 function doneView() {
   const m = JOB.mix || {};
+  const isRaw = JOB.mode === 'raw';
+  const dlBtn = `<a class="btn" href="${apiUrl(`/api/jobs/${JOB.id}/manifest`)}">下载清单</a>`;
+  // 入口一才有本工具切出来的片段可下载；入口二的片段是客户自己传的，不给这个按钮
+  const clipBtn = isRaw
+    ? `<a class="btn" href="${apiUrl(`/api/jobs/${JOB.id}/clips-zip`)}" title="把切好的片段全部打包下载，附赠一张对照表说明每段来自哪条原片">下载切片</a>`
+    : '';
   return `<div class="card"><div class="card-h"><div><h2>混剪完成</h2>
     <p class="muted" style="margin:0">共 ${m.done || 0} 条${m.used_model && m.used_model !== 'rules' ? ' · 已用模型评审' : ' · 内置规则引擎'}</p></div>
-    <div class="row"><a class="btn" href="${apiUrl(`/api/jobs/${JOB.id}/manifest`)}">下载清单</a>
-    <a class="btn primary" href="${apiUrl(`/api/jobs/${JOB.id}/download`)}">打包下载全部</a></div></div>
+    <div class="row">${dlBtn}${clipBtn}<a class="btn primary" href="${apiUrl(`/api/jobs/${JOB.id}/download`)}">下载成片</a></div></div>
+    ${isRaw ? `<p class="hint" style="margin:0 0 12px"><b>三个下载的区别：</b>「下载清单」= 混剪用了哪几段、每条成片怎么拼的；「下载切片」= 切好的片段原样打包（字母是第几个位置、数字是第几条原片，同一字母的片段可以互相替换）；「下载成片」= 拼好的成片视频。</p>` : ''}
     ${m.llm_error ? `<div class="notice warn">所选模型调用失败（${esc(m.llm_error)}），已自动改用内置规则引擎，成片不受影响。</div>` : ''}
     ${m.advice ? `<div class="notice info"><b>模型评审意见</b><div style="white-space:pre-wrap;margin-top:6px">${esc(m.advice)}</div></div>` : ''}
     ${m.limit ? `<div class="notice warn" style="border-color:#fedf89"><b>这只是 3 条样片，还没批量出全部。</b>
@@ -1264,7 +1270,7 @@ async function loadOutputs() {
       <div class="cap"><b>${f.name.replace('.mp4', '')}</b><a href="${apiUrl(`/api/jobs/${JOB.id}/output/${f.name}?dl=1`)}">下载</a></div>
       ${bar}</div>`;
   }).join('') +
-    (list.length > 60 ? `<p class="hint" style="grid-column:1/-1">仅预览前 60 条，全部请点「打包下载全部」（共 ${list.length} 条）。</p>` : '');
+    (list.length > 60 ? `<p class="hint" style="grid-column:1/-1">仅预览前 60 条，全部请点「下载成片」（共 ${list.length} 条）。</p>` : '');
 }
 
 /* ───────── 事件绑定 ───────── */
