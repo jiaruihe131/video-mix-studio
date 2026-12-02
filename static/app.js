@@ -429,6 +429,17 @@ function viewRaw() {
       <span><b class="need">👉 需要你确认：勾选这里</b><br>
       <span class="hint">我确认这批原片的素材框架基本一致（都是同样的段落顺序：开场 → 介绍 → 卖点 → 号召 …，只是换了人 / 换了说法）。</span></span>
     </label>
+    <div class="segblock">
+      <label id="seglabel"><b class="need">👉 需要你确认：这批原片一般切成几段</b></label>
+      <div class="segpick" id="segpick">
+        ${[4, 5, 6, 8, 10].map(v => `<button type="button" class="segbtn${v === 6 ? ' on' : ''}" data-seg="${v}">${v} 段</button>`).join('')}
+        <button type="button" class="segbtn" data-seg="0">让它自己判断</button>
+      </div>
+      <input type="hidden" id="segs" value="6">
+      <p class="hint" id="seghint"><b class="need">这一步很关键，一定要选：</b>混剪是「同位置互换」——第 A 段换第 A 段、第 B 段换第 B 段。所以每条原片必须切出<b>同样多段</b>，才能互相替换。
+        切得不一样多的话，段数对不上的那几条会被直接排除，素材池就白白少一半。
+        <br>不确定的话，选<b>6 段</b>（多数同类素材的常规段数），切完在下一步还能手动加减。</p>
+    </div>
     <details style="margin-top:14px"><summary class="muted" style="cursor:pointer">高级：我对切点有要求（可选）</summary>
       <div class="form" style="margin-top:10px">
         <label>必须保留的切点</label><input id="inc" placeholder="秒数，逗号分隔，例如 18.9, 45.5">
@@ -934,8 +945,9 @@ async function viewReviewLoad() {
   }
   if (d.dropped && d.dropped.length)
     warn += `<div class="notice warn"><b>这几条原片的段数和大多数不一样，已经自动排除、不参与混剪：</b>${d.dropped.map(esc).join('、')}<br>
-      想把它们用上：在下面的「段数一致性」表里看差几刀，然后在那条原片上<b>加刀 / 删刀</b>改成一致，
-      再点顶部「应用全部改动」——一致后会自动全部纳入。</div>`;
+      两种改法：<b>①</b> 在下面的「段数一致性」表里看差几刀，然后在那条原片上<b>加刀 / 删刀</b>改成一致，
+      再点顶部「应用全部改动」——一致后会自动全部纳入。<b>②</b> 点顶部「重新切割」，
+      回到第一步把「切成几段」改成和大多数一样的段数，整批重切——<b>推荐这个</b>，一次到位、每条段长也均衡。</div>`;
   if (warn) $('#rev-warn').innerHTML = warn;
   box.querySelectorAll('[data-excl]').forEach(ck => ck.onchange = () => {
     const nm = ck.getAttribute('data-excl');
@@ -1241,9 +1253,35 @@ function bind() {
     else JOB.framework_ack = false;
     await loadJob(j.id); render();
   });
+  // 「切成几段」按钮组
+  const segpick = $('#segpick');
+  if (segpick) {
+    segpick.onclick = (e) => {
+      const b = e.target.closest('.segbtn');
+      if (!b) return;
+      segpick.querySelectorAll('.segbtn').forEach(x => x.classList.remove('on'));
+      b.classList.add('on');
+      const v = b.dataset.seg || '0';
+      $('#segs').value = v;
+      const hint = $('#seghint');
+      if (hint) {
+        hint.innerHTML = v === '0'
+          ? '<b class="need">让它自己判断会怎样：</b>每条原片按「有多少换人点切多少刀」来切，'
+            + '结果各条段数很可能不一样（比如一条 6 段、一条 9 段）。'
+            + '<b>段数对不上的那几条会被直接排除，素材池就白白少一半。</b>'
+            + '<br>建议直接选一个段数，切完在下一步还能手动加减。'
+          : `<b class="need">已选：每条原片切 ${v} 段。</b>所有原片都按 ${v} 段切，段位一一对应，`
+            + '每条都能参与混剪。切完在下一步还能手动加刀、减刀。';
+      }
+    };
+  }
   on('#go-split', async () => {
     localStorage.setItem('mix_busy_start_' + j.id, String(Date.now()));   // 已用时计时起点
-    await post(`/api/jobs/${j.id}/split`, { include: ($('#inc') || {}).value || '', exclude: ($('#exc') || {}).value || '' });
+    await post(`/api/jobs/${j.id}/split`, {
+      include: ($('#inc') || {}).value || '',
+      exclude: ($('#exc') || {}).value || '',
+      segments: +(($('#segs') || {}).value || 0),
+    });
     await loadJob(j.id); render();
   });
 
