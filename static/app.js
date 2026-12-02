@@ -133,35 +133,114 @@ async function probeConnection() {
 }
 const fmtSize = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
 const fmtT = s => { s = Math.round(s); return s >= 60 ? Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒' : s + ' 秒'; };
-/* 切割耗时预估：首次切割的瓶颈是「转写文案」(ASR medium)，本地实测 40s 短片单条约 4~5 分钟，
-   识别约 35s/条。缓存命中的重复切割会快很多，但首次必须按未缓存算，否则严重低估。 */
-const splitEta = n => fmtT(n * 300 + 60);
-/* 重切（这批原片上次切过，ASR 分片缓存还在）：
-   实测 5 条 130 秒竖屏原片 = 识别 2分04 + 转写 3秒（缓存）+ 校准 1分31 + 切段 3分13 + 验证 40秒
-   ≈ 7 分半。切点如果大改导致 ASR 缓存失效，转写要回到 3 分钟 → 最坏约 11 分钟。
-   取中间值给客户看，别再报「26 分钟」吓唬人。 */
-const recutEta = n => fmtT(n * 90 + 150);
+/* 切割耗时预估。
+   ⚠️ 客户的电脑和开发机完全不是一回事（Windows / 4 核 / 无独显 vs 8 核 Mac），
+   速度能差好几倍。拿开发机的秒数去报，客户等半天没动静会以为卡死。
+   所以：后端每切完一批就把「这台电脑切一条要多少秒」记进 _speed.json，
+   前端优先用**本机实测值**；没测过才退回保守默认值。 */
+const DEF_SPLIT_PER = 300;   // 首次切割，默认 5 分钟/条（含转写文案）
+const DEF_RECUT_PER = 90;    // 重切（转写有缓存），默认 1.5 分钟/条
+function measuredPer() {
+  const s = ENV && ENV.speed && Number(ENV.speed.per_video);
+  return (s && s > 1) ? s : null;
+}
+const splitEta = n => fmtT(Math.max(90, measuredPer() || DEF_SPLIT_PER) * n + 60);
+const recutEta = n => fmtT(Math.max(60, (measuredPer() || DEF_RECUT_PER)) * 0.75 * n + 150);
+/* 用了实测值就告诉客户「这是按你这台电脑算的」，别让他以为是拍脑袋的数 */
+const etaNote = () => measuredPer() ? '（按你这台电脑实测的速度算）' : '';
 
 /* 环境检查：缺「声纹组件」时**必须在客户点开始之前**就告诉他。
    教训（2026-12-02）：环境提示原来只在首页显示，客户一进任务页就看不到，
    于是点了「开始自动切割」干等 15 分钟 —— 实际上一条都没跑成
    （后台在无限重启崩溃的子进程）。现在切割第一步也拦一道。 */
 
-/* 「复制安装指令」：两处都要能用（首页 + 切割第一步），指令写具体一点，
-   免得客户复制过去我还得再问一遍。 */
+/* 「复制安装指令」：客户点了把这段话发给 WorkBuddy。
+   ⚠️ **这段话必须自带全部上下文**（2026-12-02 客户环境实测）：
+   客户那边的 WorkBuddy 从来没读过这个项目，没有 memory、没有这次对话历史，
+   不知道工具叫什么、装在哪、装完要干什么。所以必须写清楚：
+     ① 缺什么、不装会怎样
+     ② 安装脚本的**绝对路径**（后端给的，客户那边路径不一定一样）
+     ③ 装完要做什么、下一步别做什么
+   以前这段话只说「装组件」，WorkBuddy 收到只能猜 → 来回问三轮。 */
 function bindEnvFix(sel) {
   const fix = $(sel);
   if (!fix) return;
   fix.onclick = () => {
-    const text = '请帮我装好混剪工具的运行组件：\n'
-      + '1）必须装的：声纹组件（识别「哪里换了人」要用，原片自动切割没它跑不了；约 200MB，别装显卡版）\n'
-      + '2）建议装的：文案转写组件（用来检查「话说完没有」，不影响能不能用）\n'
-      + '3）视频处理组件 ffmpeg\n'
-      + '装好后刷新网页，我再点「开始自动切割」。装之前别点开始，点了我这边会直接失败。';
+    const inst = (ENV && ENV.installer) || '';
+    let text = '请帮我给「混剪工具」装运行组件。\n'
+      + '情况：这台电脑缺组件，不装的话「原片自动切割」会直接失败（原片切不了；已经切好的片段不受影响）。\n'
+      + '工具已经在这台电脑上了，安装脚本是这个文件：\n';
+    text += inst ? '  ' + inst + '\n' : '  （在工具目录的 scripts/ 下面，文件名 install_all.py）\n';
+    text += '\n请运行它，把最后的输出发我。\n'
+      + '装之前先别点「开始自动切割」，点了会直接失败。\n'
+      + '装完这一步就不用管别的了，网页会自己继续。';
     if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('已复制，发给 WorkBuddy 就行'), () => fallbackCopy(text));
     else fallbackCopy(text);
   };
 }
+/* 缺「声纹组件」时能不能开始切割？
+   ⚠️ 缺了是**必然失败**，不是「效果差一点」→ 按钮直接拦住，别让客户点了白等十几分钟。
+      （2026-12-02 客户真实经历：点了以后转圈 15 分钟，一条都没切出来。） */
+function needVoice() { return !!(ENV && !ENV.voice); }
+
+/* 重新检查环境的按钮（首页 + 切割第一步 + 正在切割页都有） */
+function bindEnvRecheck(sel) {
+  const b = $(sel);
+  if (!b) return;
+  b.onclick = () => recheckEnv(b);
+}
+
+/* ── 工具版本体检 ────────────────────────────────────────────────
+   客户手上的工具可能是几周前装的旧版，在他们电脑上会出各种问题
+   （Windows 找不到声纹、切不出片段、缺 start.bat…）。
+   网页要能自己发现「装的是旧版」，直接告诉他怎么修，而不是等他撞墙。 */
+function toolProblem() {
+  const t = ENV && ENV.tool;
+  if (!t) return null;
+  if (t.missing && t.missing.length)
+    return { kind: 'incomplete', text: `你的混剪工具不完整，缺 ${t.missing.length} 个文件（少了就功能不全）。` };
+  if (t.broken && t.broken.length)
+    return { kind: 'incomplete', text: '你的混剪工具有几个文件没装全（可能是解压没解完）。' };
+  if (t.latest && t.version && t.version !== t.latest)
+    return { kind: 'old', text: `你的混剪工具是旧版本（现在 ${t.version}，最新 ${t.latest}），有些功能用不了。` };
+  return null;
+}
+function toolWarnBlock() {
+  const p = toolProblem();
+  if (!p) return '';
+  return `<div class="notice warn" style="margin:12px 0 0">
+    <b class="need">⚠️ ${esc(p.text)}</b>
+    <div class="hint" style="margin-top:6px">解决办法：<b>重新下载安装包</b>（这个网页首页有下载链接），
+      把下载的 zip 发给 WorkBuddy，跟他说一句「重新安装混剪工具」，他覆盖装一下就好了。
+      你已经上传的视频和做好的成片不会丢（那些不在工具包里）。</div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn sm" id="tool-fix">复制重装说明，发给 WorkBuddy</button>
+      <button class="btn sm" id="tool-recheck">装好了，重新检查</button></div>
+  </div>`;
+}
+function bindToolFix(sel) {
+  const b = $(sel);
+  if (!b) return;
+  b.onclick = () => {
+    const t = (ENV && ENV.tool) || {};
+    const miss = (t.missing || []).concat(t.broken || []);
+    let text = '请帮我把混剪工具重新安装一下。\n'
+      + '情况：客户电脑上装的版本太旧 / 文件不完整'
+      + (miss.length ? '（缺：' + miss.join('、') + '）' : '')
+      + (t.version ? `（当前版本 ${t.version}${t.latest ? '，最新 ' + t.latest : ''}）` : '')
+      + '。\n'
+      + '怎么办：让客户重新下载安装包（网页首页有下载链接），把新的 zip 解压覆盖到原来的工具目录即可。\n'
+      + '注意：不要动客户的数据目录（默认 ~/MixStudioData），视频素材和做好的成片都在那里，覆盖工具包不会丢。';
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('已复制，发给 WorkBuddy 就行'), () => fallbackCopy(text));
+    else fallbackCopy(text);
+  };
+}
+function bindToolRecheck(sel) {
+  const b = $(sel);
+  if (!b) return;
+  b.onclick = () => recheckEnv(b);
+}
+
 function envWarnBlock() {
   if (!ENV) return '';
   const miss = [];
@@ -172,9 +251,22 @@ function envWarnBlock() {
     <b class="need">⚠️ 你的电脑还缺组件，现在开始切会失败</b>
     <div style="margin-top:6px">缺：${miss.map(esc).join('；')}</div>
     <div class="hint" style="margin-top:6px">这不是网页的问题，是这台电脑上少装了一个组件。
-      先让 WorkBuddy 把它装上（约 200MB，装一次就好），再回来点「开始自动切割」。</div>
-    <div class="row" style="margin-top:10px"><button class="btn sm" id="env-fix2">复制安装指令，发给 WorkBuddy</button></div>
+      先让 WorkBuddy 把它装上（只装缺的那部分，装一次就好），然后点「装好了，重新检查」，
+      检查通过就能开始切了。</div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn sm" id="env-fix2">复制安装指令，发给 WorkBuddy</button>
+      <button class="btn sm" id="env-recheck">装好了，重新检查</button></div>
   </div>`;
+}
+
+/* 重新检查环境：客户装完组件后点一下就能继续，不用自己刷新整个页面。
+   （环境探测要起 Python 子进程，慢机器上要几秒，所以按钮给个提示。） */
+async function recheckEnv(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '正在检查…'; }
+  // fresh=1：让后端重新探一遍，别拿 5 分钟前的旧缓存骗人
+  try { ENV = await api('/api/env?fresh=1'); } catch (_) { }
+  if (JOB) render(); else viewHome();   // 首页没有 JOB，render() 会直接返回
+  if (needVoice()) toast('还是缺组件，让 WorkBuddy 把安装脚本跑完再试');
 }
 const L = i => String.fromCharCode(65 + i);
 
@@ -318,6 +410,7 @@ function viewHome() {
     </div>
   </div>
   <div id="home-env"></div>
+  <div id="home-tool"></div>
   ${IS_CLOUD ? '' : `<p class="hint" style="margin-top:18px">你现在打开的是<b>本机直连地址</b>，功能和网页版一样。想用固定网址：<a href="https://jiaruihe131.github.io/video-mix-studio/" target="_blank" rel="noopener">网页版地址</a>（推荐用这个）。</p>`}`;
   $('#e-raw').onclick = guard(() => createJob('raw'));
   $('#e-packed').onclick = guard(() => createJob('packed'));
@@ -345,9 +438,17 @@ function viewHome() {
     if (!e.voice) miss.push('声纹组件（识别换人点需要，原片入口不可用）');
     if (!e.asr) miss.push('文案转写组件（不影响使用，但无法检查「话说完」）');
     $('#home-env').innerHTML = miss.length
-      ? `<div class="notice warn" style="margin-top:18px">运行环境缺少：${miss.map(esc).join('；')}。让 WorkBuddy 装好组件后刷新这个网页。<div class="row" style="margin-top:8px"><button class="btn sm" id="env-fix">复制安装指令，发给 WorkBuddy</button></div></div>`
-      : `<p class="hint" style="margin-top:16px">运行环境正常 · 可用磁盘 ${e.free_gb} GB · ${e.cpu} 核</p>`;
+      ? `<div class="notice warn" style="margin-top:18px">运行环境缺少：${miss.map(esc).join('；')}。让 WorkBuddy 装好组件后刷新这个网页。<div class="row" style="margin-top:8px"><button class="btn sm" id="env-fix">复制安装指令，发给 WorkBuddy</button><button class="btn sm" id="env-recheck-home">装好了，重新检查</button></div></div>`
+      : `<p class="hint" style="margin-top:16px">运行环境正常 · 可用磁盘 ${e.free_gb} GB · ${e.cpu} 核${e.speed && e.speed.per_video ? ' · 实测约 ' + fmtT(e.speed.per_video) + '切一条' : ''}</p>`;
     bindEnvFix('#env-fix');
+    bindEnvRecheck('#env-recheck-home');
+    // 工具版本体检：老版本 / 缺文件 → 提醒客户重装
+    const ht = document.getElementById('home-tool');
+    if (ht) {
+      ht.innerHTML = toolWarnBlock();
+      bindToolFix('#tool-fix');
+      bindToolRecheck('#tool-recheck');
+    }
   }).catch(() => { });
   if (IS_CLOUD) {
     $('#cloud-guide').innerHTML = `<div class="notice warn" style="margin:0 0 18px">
@@ -410,7 +511,8 @@ function render() {
   const head = `<div class="row" style="margin-bottom:6px">
       <button class="btn sm" id="back">← 返回首页</button>
       ${bs ? `<button class="btn primary sm" id="back-step">← ${bs.label}</button>` : ''}
-      <span class="muted">${j.mode === 'raw' ? '入口一 · 原片切割' : '入口二 · 已打包切片'}</span></div>`;
+      <span class="muted">${j.mode === 'raw' ? '入口一 · 原片切割' : '入口二 · 已打包切片'}</span></div>
+      <div id="tool-warn"></div>`;
   let body = '';
   if (j.stage === 'error') body = viewError();
   else if (j.mode === 'raw') body = viewRaw();
@@ -420,6 +522,13 @@ function render() {
   bind();
   bindEnvFix('#env-fix2');     // 切割第一步的环境提示按钮
   bindEnvFix('#env-fix3');     // 正在切割页（缺组件跑不起来时）
+  bindEnvRecheck('#env-recheck');
+  bindEnvRecheck('#env-recheck3');
+  bindToolFix('#tool-fix');
+  bindToolRecheck('#tool-recheck');
+  // 工具版本体检：客户装的是旧版/缺文件时，直接告诉他怎么修
+  const tw = $('#tool-warn');
+  if (tw) tw.innerHTML = toolWarnBlock();
   updateNavBadge();
 }
 
@@ -437,12 +546,12 @@ function viewRaw() {
   const nFiles = (j.files || []).length;
   if (s === 'queued') return busyCard('已投递，等待 WorkBuddy',
     '任务已交给本机 WorkBuddy，它会完成切割。本页面会自动更新。',
-    `${nFiles} 条原片，${j.has_cache ? `重切约 ${recutEta(nFiles)}（转写有缓存）` : `首次切割约 ${splitEta(nFiles)}（含转写文案，这一步最慢）`}；需先在 WorkBuddy 里触发`,
+    `${nFiles} 条原片，${j.has_cache ? `重切约 ${recutEta(nFiles)}（转写有缓存）` : `首次切割约 ${splitEta(nFiles)}（含转写文案，这一步最慢）`}${etaNote()}；需先在 WorkBuddy 里触发`,
     '打开本机 WorkBuddy，说一句「处理混剪任务」');
   if (s === 'recutting') return busyCard('只重切片段', '识别结果不变，只按新切点重切片段 + 验证接缝',
     `约 40 秒（一次重切全部改动过的原片）`);
   if (s === 'splitting') return busyCard('正在自动切割', '识别换人点 → 转写文案（最慢） → 校准刀口 → 切段 → 逐帧验证。切完你确认后，下一步才轮到「选模型混剪」',
-    `${nFiles} 条原片，${j.has_cache ? `这次重切约 ${recutEta(nFiles)}（转写文案有缓存，只重跑识别和切段）` : `首次切割约 ${splitEta(nFiles)}。转写文案最耗时；同一批片重复切割会快很多`}。实际随片长浮动`);
+    `${nFiles} 条原片，${j.has_cache ? `这次重切约 ${recutEta(nFiles)}（转写文案有缓存，只重跑识别和切段）` : `首次切割约 ${splitEta(nFiles)}。转写文案最耗时；同一批片重复切割会快很多`}${etaNote()}。实际随片长浮动`);
   if (s === 'review') return viewReview();
   if (s === 'ready' || s === 'mixing' || s === 'done') return viewMix();
   const n = j.files.length;
@@ -497,8 +606,11 @@ function viewRaw() {
     </div>
     ${envWarnBlock()}
     <div class="row" style="margin-top:18px">
-      <button class="btn primary big" id="go-split" ${(n >= 2 && j.framework_ack) ? '' : 'disabled'}>开始自动切割</button>
-      <span class="hint">${n < 2 ? '少于 2 条没法互相替换，至少传 2 条；建议 5–15 条' : !j.framework_ack ? '请先勾选上面的确认' : `共 ${n} 条原片${n > 15 ? '（超过 15 条，切割等待会比较久）' : n < 5 ? '（建议再补到 5 条以上，成片选择更多）' : ''}，${j.has_cache ? `这批原片上次切过，这次重切预计 ${recutEta(n)} 左右（转写文案有缓存，只重跑识别和切段；最坏情况切点全变要 11 分钟）` : `首次切割预计 ${splitEta(n)} 左右（转写文案最慢，视片长而定）`}`}</span>
+      <button class="btn primary big" id="go-split" ${(n >= 2 && j.framework_ack && !needVoice()) ? '' : 'disabled'}>开始自动切割</button>
+      <span class="hint">${n < 2 ? '少于 2 条没法互相替换，至少传 2 条；建议 5–15 条'
+        : !j.framework_ack ? '请先勾选上面的确认'
+        : needVoice() ? '你的电脑还缺组件，先让 WorkBuddy 装上再开始'
+        : `共 ${n} 条原片${n > 15 ? '（超过 15 条，切割等待会比较久）' : n < 5 ? '（建议再补到 5 条以上，成片选择更多）' : ''}，${j.has_cache ? `这批原片上次切过，这次重切预计 ${recutEta(n)} 左右（转写文案有缓存，只重跑识别和切段；最坏情况切点全变要 11 分钟）${etaNote()}` : `首次切割预计 ${splitEta(n)} 左右（转写文案最慢，视片长而定）${etaNote()}`}`}</span>
     </div>
   </div>`;
 }
@@ -519,9 +631,9 @@ function busyCard(title, sub, eta, action) {
   const stuck = (ENV && !ENV.voice && JOB.stage === 'splitting')
     ? `<div class="notice bad" style="margin:12px 0 4px">
         <b class="need">⚠️ 这条任务其实跑不起来：你的电脑缺「声纹组件」</b>
-        <div class="hint" style="margin-top:6px">它会一直显示「识别换人点」但一条都切不出来（2026-12-02 修好，之前要白等很久才报错）。
-          请先点下面的「取消」，让 WorkBuddy 把组件装上（约 200MB），再重新开始。</div>
-        <div class="row" style="margin-top:8px"><button class="btn sm" id="env-fix3">复制安装指令，发给 WorkBuddy</button></div>
+        <div class="hint" style="margin-top:6px">它会一直停在「识别换人点」，一条都切不出来。
+          请先点下面的「取消」，让 WorkBuddy 把组件装上，装完再重新开始。</div>
+        <div class="row" style="margin-top:8px"><button class="btn sm" id="env-fix3">复制安装指令，发给 WorkBuddy</button><button class="btn sm" id="env-recheck3">装好了，重新检查</button></div>
       </div>` : '';
   return `<div class="card"><h2><span class="spin"></span>${esc(title)}</h2>
     <p class="muted" style="margin:0">${esc(sub)}</p>
