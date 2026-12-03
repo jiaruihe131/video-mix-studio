@@ -28,7 +28,7 @@ const IS_CLOUD = !!API_BASE && !['localhost', '127.0.0.1', '::1'].includes(locat
 /* 安装包：客户从这里下载，交给 WorkBuddy 安装。文件约 80 MB。
    ⚠️ 2026-12-03：加上?v=版本号，一是让客户一眼看到版本、二是防浏览器/CDN 缓存旧包。
    每次升版本，改这里的 SETUP_VER 和 SETUP_DATE 两个常量（和 VERSION 文件保持一致）。 */
-const SETUP_VER = 'v18';
+const SETUP_VER = 'v19';
 const SETUP_DATE = '2026-12-03';
 const SETUP_ZIP_URL = 'https://github.com/jiaruihe131/video-mix-studio/releases/download/setup-v1/setup.zip?v=' + SETUP_VER;
 const SETUP_ZIP_NAME = '个护家清混剪方案_' + SETUP_VER + '.zip';
