@@ -248,6 +248,19 @@ h3{font-size:14px;margin:0 0 4px;font-weight:600}
 .fb-prev{background:#fff;border:1px solid var(--line2);border-left:3px solid var(--warn);
   border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:13.5px;line-height:1.6;white-space:pre-wrap}
 
+/* 结构化问题类型（可选可不选的多选标签） */
+.fb-grp{margin:0 0 10px}
+.fb-grp-t{font-size:12.5px;color:var(--sub);margin-bottom:6px;font-weight:600}
+.fb-chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;
+  border:1px solid var(--line2);background:#fff;color:var(--text);border-radius:999px;
+  padding:5px 12px;font:inherit;font-size:13px;line-height:1.35;cursor:pointer;text-align:left}
+.chip:hover{border-color:var(--brand);background:var(--brand-bg)}
+.chip.on{border-color:var(--brand);background:var(--brand);color:#fff}
+.chip.on .chip-h{color:#dbe8ff}
+.chip-h{font-size:11.5px;color:var(--hint)}
+.chip.on .chip-t{font-weight:600}
+
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:6px 0 4px}
 .kpi{background:var(--bg);border-radius:8px;padding:12px 14px}
 .kpi .n{font-size:24px;font-weight:600;line-height:1.2}
