@@ -25,10 +25,24 @@ if (API_BASE.endsWith('/')) API_BASE = API_BASE.slice(0, -1);
 const apiUrl = path => API_BASE + path;   // path 一律以 / 开头
 const IS_CLOUD = !!API_BASE && !['localhost', '127.0.0.1', '::1'].includes(location.hostname);  // 页面在 GitHub Pages 等云端
 
-/* 安装包：客户从这里下载，交给 WorkBuddy 安装。文件约 80 MB。 */
-const SETUP_ZIP_URL = 'https://github.com/jiaruihe131/video-mix-studio/releases/download/setup-v1/setup.zip';
-const SETUP_ZIP_NAME = '个护家清混剪方案_video-mix-studio.zip';
+/* 安装包：客户从这里下载，交给 WorkBuddy 安装。文件约 80 MB。
+   ⚠️ 2026-12-03：加上?v=版本号，一是让客户一眼看到版本、二是防浏览器/CDN 缓存旧包。
+   每次升版本，改这里的 SETUP_VER 和 SETUP_DATE 两个常量（和 VERSION 文件保持一致）。 */
+const SETUP_VER = 'v18';
+const SETUP_DATE = '2026-12-03';
+const SETUP_ZIP_URL = 'https://github.com/jiaruihe131/video-mix-studio/releases/download/setup-v1/setup.zip?v=' + SETUP_VER;
+const SETUP_ZIP_NAME = '个护家清混剪方案_' + SETUP_VER + '.zip';
+const VOICE_KIT_URL = 'https://github.com/jiaruihe131/video-mix-studio/releases/download/setup-v1/voice-kit.zip?v=' + SETUP_VER;
 const setupLink = label => `<a href="${SETUP_ZIP_URL}" download="${SETUP_ZIP_NAME}" target="_blank" rel="noopener">${label}</a>`;
+const voiceKitLink = label => `<a href="${VOICE_KIT_URL}" download="声纹组件安装包_${SETUP_VER}.zip" target="_blank" rel="noopener">${label}</a>`;
+/* 首页下载说明：把版本、日期、两个包的区别一次说清（客户是小白，别让他猜） */
+function setupNotice() {
+  return `<div class="notice info" style="margin:0 0 12px">
+    <b>还没装工具？</b>${setupLink('点这里下载安装包（约 80 MB）')}，下载后交给 WorkBuddy 装好就能用。
+    <span class="hint">当前版本 ${SETUP_VER}（${SETUP_DATE} 更新）。已经装过的，看到这个版本就不用再下了。</span><br>
+    <span class="hint">只是<span style="color:#c0392b">声纹没装 / 切不了</span>？不用重下整套，${voiceKitLink('单独下载声纹组件（约 83 MB）')} 就行。</span>
+  </div>`;
+}
 
 /* GitHub Pages 上打开时，自动探一遍本机工具在哪个地址上。
    ⚠️ 2026-12-03 改法（原来用 prompt 让客户填地址）：
@@ -259,7 +273,7 @@ function toolWarnBlock() {
   if (!p) return '';
   return `<div class="notice warn" style="margin:12px 0 0">
     <b class="need">⚠️ ${esc(p.text)}</b>
-    <div class="hint" style="margin-top:6px">解决办法：<b>重新下载安装包</b>（这个网页首页有下载链接），
+    <div class="hint" style="margin-top:6px">解决办法：<b>重新下载安装包</b>（这个网页首页有下载链接，当前是 ${SETUP_VER} · ${SETUP_DATE}），
       把下载的 zip 发给 WorkBuddy，跟他说一句「重新安装混剪工具」，他覆盖装一下就好了。
       你已经上传的视频和做好的成片不会丢（那些不在工具包里）。</div>
     <div class="row" style="margin-top:10px">
@@ -442,6 +456,7 @@ function viewHome() {
   app.innerHTML = `
   <h1>短视频混剪工作台</h1>
   <p class="lead">上传素材，自动切成段落，确认后再按段位随机拼接出一批互不重复的成片。</p>
+  <p class="hint" style="margin:-4px 0 10px">安装包版本 ${SETUP_VER}（${SETUP_DATE} 更新）</p>
   <div id="local-banner"></div>
   <div id="cloud-guide"></div>
   <div id="active-banner"></div>
@@ -652,7 +667,7 @@ function viewRaw() {
     <div class="card-h"><div><h2>① 上传原片</h2>
       <p class="muted" style="margin:0">建议 5 条以上、15 条以下。<br>
         <span class="hint">为什么：混剪是把每条原片的同一段互相替换，原片越多，每段能替换的版本就越多，能拼出的不重复成片也越多；但切割要一条条处理，条数太多等待会很久，所以建议一次别超过 15 条。</span></p></div></div>
-    ${IS_CLOUD ? `<div class="notice info" style="margin:0 0 12px">还没装工具？${setupLink('点这里下载安装包（约 80 MB）')}，下载后交给 WorkBuddy 装好就能用。</div>` : ''}
+    ${IS_CLOUD ? setupNotice() : ''}
     ${uploader('原片')}
   </div>
   <div class="card">
@@ -1362,7 +1377,7 @@ function viewPacked() {
     </ol>
   </div>
   <div class="card"><h2>② 上传切片</h2>
-    ${IS_CLOUD ? `<div class="notice info" style="margin:0 0 12px">还没装工具？${setupLink('点这里下载安装包（约 80 MB）')}，下载后交给 WorkBuddy 装好就能用。</div>` : ''}
+    ${IS_CLOUD ? setupNotice() : ''}
     ${uploader('切片')}
     <div class="row" style="margin-top:16px"><button class="btn primary big" id="do-check" ${j.files.length ? '' : 'disabled'}>开始体检</button>
       <span class="hint">已上传 ${j.files.length} 个文件</span></div>
