@@ -30,11 +30,15 @@ const IS_CLOUD = !!API_BASE && !['localhost', '127.0.0.1', '::1'].includes(locat
    每次升版本，改这里的 SETUP_VER 和 SETUP_DATE 两个常量（和 VERSION 文件保持一致）。 */
 const SETUP_VER = 'v19';
 const SETUP_DATE = '2026-12-03';
-const SETUP_ZIP_URL = 'https://github.com/jiaruihe131/video-mix-studio/releases/download/setup-v1/setup.zip?v=' + SETUP_VER;
-const SETUP_ZIP_NAME = '个护家清混剪方案_' + SETUP_VER + '.zip';
-const VOICE_KIT_URL = 'https://github.com/jiaruihe131/video-mix-studio/releases/download/setup-v1/voice-kit.zip?v=' + SETUP_VER;
-const setupLink = label => `<a href="${SETUP_ZIP_URL}" download="${SETUP_ZIP_NAME}" target="_blank" rel="noopener">${label}</a>`;
-const voiceKitLink = label => `<a href="${VOICE_KIT_URL}" download="声纹组件安装包_${SETUP_VER}.zip" target="_blank" rel="noopener">${label}</a>`;
+/* ⚠️ 资产名本身就带版本号（setup-v19.zip）。
+   以前资产叫 setup.zip，靠 <a download> 想改成中文名，但 GitHub 是跨域下载，
+   浏览器会忽略 download 属性、直接用 URL 里的 setup.zip —— 客户重复下载就变成
+   setup (1).zip，看着像没更新。资产名带版本后，下载下来就是 setup-v19.zip，一眼可见。
+   每次升版：上传新名字的资产 + 改 SETUP_VER（资产名和这个常量必须一致）。 */
+const SETUP_ZIP_URL = 'https://github.com/jiaruihe131/video-mix-studio/releases/download/setup-v1/setup-' + SETUP_VER + '.zip';
+const VOICE_KIT_URL = 'https://github.com/jiaruihe131/video-mix-studio/releases/download/setup-v1/voice-kit-' + SETUP_VER + '.zip';
+const setupLink = label => `<a href="${SETUP_ZIP_URL}" target="_blank" rel="noopener">${label}</a>`;
+const voiceKitLink = label => `<a href="${VOICE_KIT_URL}" target="_blank" rel="noopener">${label}</a>`;
 /* 首页下载说明：把版本、日期、两个包的区别一次说清（客户是小白，别让他猜） */
 function setupNotice() {
   return `<div class="notice info" style="margin:0 0 12px">
@@ -558,7 +562,7 @@ function viewHome() {
       按下面几步准备一次就行：
       <ol style="margin:10px 0 0;padding-left:20px;line-height:1.9">
         <li><b>让 WorkBuddy 把工具打开</b>：跟他说一声要开始用混剪工具（或者「帮我重启一下混剪工具」），他会帮你启动。<b>用的时候别把他关掉。</b></li>
-        <li><b>（如果他说什么都没装）</b>${setupLink('点这里下载安装包（约 80 MB）')}，下载的文件叫 <b>setup.zip</b>，在 WorkBuddy 里发给他，让他装好。<b>这一步没做，后面切视频、做混剪都没法用。</b></li>
+        <li><b>（如果他说什么都没装）</b>${setupLink('点这里下载安装包（约 80 MB）')}，下载的文件叫 <b>setup-${SETUP_VER}.zip</b>，在 WorkBuddy 里发给他，让他装好。<b>这一步没做，后面切视频、做混剪都没法用。</b><span class="hint">文件名里 ${SETUP_VER} 就是版本号；重复下载时看到「(1)」，那只是浏览器怕覆盖旧文件，不是版本不对。</span></li>
         <li><b>用「本机工作台」这个页面干活</b>：点下面的<b>「打开本机工作台」</b>按钮（新标签打开 <span class="code">http://localhost:8765</span>）。
           <b>以后就用这个地址，别用网上的那个</b>——新版本浏览器会拦住「网上的网页访问你电脑上的工具」，本机地址没这问题。</li>
       </ol>
