@@ -563,6 +563,7 @@ function viewHome() {
       <ol style="margin:10px 0 0;padding-left:20px;line-height:1.9">
         <li><b>让 WorkBuddy 把工具打开</b>：跟他说一声要开始用混剪工具（或者「帮我重启一下混剪工具」），他会帮你启动。<b>用的时候别把他关掉。</b></li>
         <li><b>（如果他说什么都没装）</b>${setupLink('点这里下载安装包（约 80 MB）')}，下载的文件叫 <b>setup-${SETUP_VER}.zip</b>，在 WorkBuddy 里发给他，让他装好。<b>这一步没做，后面切视频、做混剪都没法用。</b><span class="hint">文件名里 ${SETUP_VER} 就是版本号；重复下载时看到「(1)」，那只是浏览器怕覆盖旧文件，不是版本不对。</span></li>
+        <li><b>（如果只是「声纹没装 / 提示切不了」）</b>不用重下整套，${voiceKitLink('单独下载声纹组件（约 83 MB）')}，文件名叫 <b>voice-kit-${SETUP_VER}.zip</b>，同样发给 WorkBuddy 装一下就行。</li>
         <li><b>用「本机工作台」这个页面干活</b>：点下面的<b>「打开本机工作台」</b>按钮（新标签打开 <span class="code">http://localhost:8765</span>）。
           <b>以后就用这个地址，别用网上的那个</b>——新版本浏览器会拦住「网上的网页访问你电脑上的工具」，本机地址没这问题。</li>
       </ol>
