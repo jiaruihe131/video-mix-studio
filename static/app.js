@@ -186,7 +186,12 @@ function bindEnvFix(sel) {
 /* 缺「声纹组件」时能不能开始切割？
    ⚠️ 缺了是**必然失败**，不是「效果差一点」→ 按钮直接拦住，别让客户点了白等十几分钟。
       （2026-12-02 客户真实经历：点了以后转圈 15 分钟，一条都没切出来。） */
-function needVoice() { return !!(ENV && !ENV.voice); }
+/* 探测本身失败（机器刚睡醒、文件被占用、子进程起不来）≠ 组件没装。
+   ⚠️ 2026-12-03 实测踩到：工具连开十几个小时后，探测会失败，
+      网页就报「你的电脑还缺组件，引导去重装 2GB」—— 纯误报，组件一直都在。
+      所以探测失败时：不报缺组件、不禁用按钮，只提示「再检查一次」。 */
+function envProbeFailed() { return !!(ENV && ENV.probe_error); }
+function needVoice() { return !!(ENV && !ENV.voice && !ENV.probe_error); }
 
 /* 重新检查环境的按钮（首页 + 切割第一步 + 正在切割页都有） */
 function bindEnvRecheck(sel) {
@@ -202,6 +207,8 @@ function bindEnvRecheck(sel) {
 function toolProblem() {
   const t = ENV && ENV.tool;
   if (!t) return null;
+  // 体检没跑通 ≠ 工具有问题。先让客户重新检查，别急着让他重装。
+  if (t.probe_error) return null;
   if (t.missing && t.missing.length)
     return { kind: 'incomplete', text: `你的混剪工具不完整，缺 ${t.missing.length} 个文件（少了就功能不全）。` };
   if (t.broken && t.broken.length)
@@ -248,6 +255,16 @@ function bindToolRecheck(sel) {
 
 function envWarnBlock() {
   if (!ENV) return '';
+  /* 探测没跑通 → 不是缺组件，别吓客户去重装。 */
+  if (ENV.probe_error) {
+    return `<div class="notice warn" style="margin:12px 0 0">
+    <b class="need">⚠️ 刚才没检测成功（<b>不是</b>缺组件，别急着重装）</b>
+    <div class="hint" style="margin-top:6px">多半是电脑刚睡醒、或者文件被别的程序占着。点「重新检查」再试一次就行。
+      一直不行，就让 WorkBuddy 把混剪工具重启一下（工具开着的时候有时候会这样，关掉重开就好）。</div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn sm" id="env-recheck2">重新检查</button></div>
+  </div>`;
+  }
   const miss = [];
   if (!ENV.voice) miss.push('声纹组件（认出哪里换了人要用，原片入口必需）');
   if (!ENV.ffmpeg) miss.push('视频处理组件（ffmpeg）');
@@ -271,7 +288,9 @@ async function recheckEnv(btn) {
   // fresh=1：让后端重新探一遍，别拿 5 分钟前的旧缓存骗人
   try { ENV = await api('/api/env?fresh=1'); } catch (_) { }
   if (JOB) render(); else viewHome();   // 首页没有 JOB，render() 会直接返回
-  if (needVoice()) toast('还是缺组件，让 WorkBuddy 把安装脚本跑完再试');
+  if (envProbeFailed()) toast('还是没检测成功。让 WorkBuddy 把混剪工具重启一下（关掉重开就好）', true);
+  else if (needVoice()) toast('还是缺组件，让 WorkBuddy 把安装脚本跑完再试');
+  else toast('检查通过，可以开始了');
 }
 const L = i => String.fromCharCode(65 + i);
 
@@ -442,7 +461,12 @@ function viewHome() {
     if (!e.ffmpeg) miss.push('ffmpeg');
     if (!e.voice) miss.push('声纹组件（识别换人点需要，原片入口不可用）');
     if (!e.asr) miss.push('文案转写组件（不影响使用，但无法检查「话说完」）');
-    $('#home-env').innerHTML = miss.length
+    /* 探测失败 ≠ 缺组件。分开说，别让客户白重装一遍。 */
+    $('#home-env').innerHTML = e.probe_error
+      ? `<div class="notice warn" style="margin-top:18px">刚才<b>没检测成功</b>（不是缺组件）：多半是电脑刚睡醒或文件被占用。
+         点「重新检查」再试一次；一直不行就让 WorkBuddy 把混剪工具重启一下。
+         <div class="row" style="margin-top:8px"><button class="btn sm" id="env-recheck-home">重新检查</button></div></div>`
+      : miss.length
       ? `<div class="notice warn" style="margin-top:18px">运行环境缺少：${miss.map(esc).join('；')}。让 WorkBuddy 装好组件后刷新这个网页。<div class="row" style="margin-top:8px"><button class="btn sm" id="env-fix">复制安装指令，发给 WorkBuddy</button><button class="btn sm" id="env-recheck-home">装好了，重新检查</button></div></div>`
       : `<p class="hint" style="margin-top:16px">运行环境正常 · 可用磁盘 ${e.free_gb} GB · ${e.cpu} 核${e.speed && e.speed.per_video ? ' · 实测约 ' + fmtT(e.speed.per_video) + '切一条' : ''}</p>`;
     bindEnvFix('#env-fix');
@@ -532,6 +556,7 @@ function render() {
   bindEnvFix('#env-fix2');     // 切割第一步的环境提示按钮
   bindEnvFix('#env-fix3');     // 正在切割页（缺组件跑不起来时）
   bindEnvRecheck('#env-recheck');
+  bindEnvRecheck('#env-recheck2');
   bindEnvRecheck('#env-recheck3');
   bindToolFix('#tool-fix');
   bindToolRecheck('#tool-recheck');
@@ -608,10 +633,17 @@ function viewRaw() {
       </div>
       <p class="hint">第一次一般不用填。看过切割结果后，再来这里指定。</p>
     </details>
-    <div class="fbblock" id="fbblock" style="display:none">
-      <label><b class="need">你上次的问题（我会照着改）</b></label>
-      <div class="fb-prev" id="fb-prev"></div>
+    <div class="fbblock" id="fbblock" data-fb-scope="cut">
+      <div id="fb-prev-wrap" style="display:none">
+        <label><b class="need">你上次的问题（我会照着改）</b></label>
+        <div class="fb-prev" id="fb-prev"></div>
+      </div>
+      <div id="fb-types2">${fbTypesHTML()}</div>
       <textarea id="fb-again" rows="3" placeholder="补充说明（可选）：这次想怎么改"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="btn sm" id="fb-send2" data-fb-send>发给 WorkBuddy</button>
+        <span class="hint">选个类型再点这个，我就知道该改哪儿了。</span>
+      </div>
     </div>
     ${envWarnBlock()}
     <div class="row" style="margin-top:18px">
@@ -1162,6 +1194,8 @@ function refreshFeedbackBox(d) {
     ? `<div class="fb-auto-title">自动查出来的问题（不用你重复说）：</div>`
       + bits.map(b => `<div class="fb-auto-item">· ${esc(b)}</div>`).join('')
     : `<div class="fb-auto-title">机器这边没查出问题。哪里不对就写哪里，我照着改。</div>`;
+  // 存一份，给「发给 WorkBuddy」用：客户不用重复描述机器已经发现的东西
+  FB_AUTO_BITS = bits.join('\n');
   const ta = $('#fb-text');
   if (ta && !ta.value && d.feedback) ta.value = d.feedback;
 }
@@ -1181,12 +1215,14 @@ function viewReview() {
       <li><b>加刀 / 删刀</b>＝改段数。少切了一刀就点「<b>＋ 加一刀</b>」再点时间条上想切的位置；多切了一刀就点红线上的 <b>✕</b>。段数变了下面的表格会立刻告诉你够不够一致。</li>
       <li><b>先把所有原片都调好</b>，再在下方点一次「应用全部改动」——一次重切所有原片，不用每条都等一遍。下方已<b>展开全部片段</b>，可直接播放确认。</li></ul></div>
     <div id="rev-align"></div>
-    <div class="feedback-box">
-      <div class="fb-head"><b class="need">👉 有没剪好的地方？写一句，我照着改</b>
+    <div class="feedback-box" data-fb-scope="review">
+      <div class="fb-head"><b class="need">👉 有没剪好的地方？选个类型 + 写一句，我照着改</b>
         <span class="hint">不用描述技术细节，说「哪个位置、什么问题」就行。比如「第 2 条片子 45 秒那刀，话没说完就断了」。</span></div>
       <div class="fb-auto" id="fb-auto"></div>
+      <div id="fb-types">${fbTypesHTML()}</div>
       <textarea id="fb-text" rows="3" placeholder="例：11-26-3.mp4 的第 3 刀（55 秒）切早了，人还在说话；11-26-4 整体段数比别的少一刀。"></textarea>
       <div class="row" style="margin-top:8px">
+        <button class="btn primary sm" id="fb-send" data-fb-send>发给 WorkBuddy</button>
         <button class="btn sm" id="fb-save">只保存反馈</button>
         <button class="btn sm" id="fb-back">写好了，退回切割这步</button>
         <span class="hint" id="fb-hint"></span>
@@ -1493,10 +1529,13 @@ function bind() {
   const fbblock = $('#fbblock');
   if (fbblock) {
     const prev = (j.feedback || '').trim();
+    const wrap = $('#fb-prev-wrap');
     if (prev) {
-      fbblock.style.display = '';
+      if (wrap) wrap.style.display = '';
       const pv = $('#fb-prev');
       if (pv) pv.textContent = prev;
+    } else if (wrap) {
+      wrap.style.display = 'none';
     }
   }
   if (segpick) {
@@ -1554,6 +1593,17 @@ function bind() {
 
   // ── 反馈区 ──
   const fbText = () => (($('#fb-text') || {}).value || '').trim();
+  // 结构化问题类型：复核页一套、切割第一步一套
+  fbBindChips($('#fb-types'));
+  fbBindChips($('#fb-types2'));
+  on('#fb-send', async () => {
+    const box = $('#fb-send').closest('.feedback-box');
+    if (box) await fbSend(box, { auto: () => FB_AUTO_BITS });
+  });
+  on('#fb-send2', async () => {
+    const box = $('#fb-send2').closest('.fbblock');
+    if (box) await fbSend(box, { auto: () => '' });
+  });
   on('#fb-save', async () => {
     await post(`/api/jobs/${j.id}/feedback`, { text: fbText() });
     toast('反馈已记下。我（WorkBuddy）看到后会照着改。');
@@ -1749,7 +1799,162 @@ async function openHistory() {
     else await openHistory();
   }));
 }
+/* ───────── 结构化反馈：选问题类型 + 一键发给 WorkBuddy ─────────
+   为什么要做结构化：客户看得出「哪儿不对」，但说不清是哪一类问题
+   （是切早了？是没换人切了？还是成片重复？）。我只能反推、来回问。
+   做成选项后，客户点两下就能说清「是哪一刀、什么问题」。
+
+   「发给 WorkBuddy」同时走三条路，哪条能用算哪条：
+     ① 后端存档成文件（<数据目录>/_feedback/*.md）→ WorkBuddy 直接读文件
+        —— 最靠谱，不依赖客户复制粘贴、不依赖客户配没配自动化
+     ② 复制到剪贴板 → 客户粘贴给我，客户马上能看到回执
+     ③ 投进 WorkBuddy 信箱（客户配了自动化才有效）→ 我这边能被推送到
+*/
+const FB_GROUPS = [
+  { g: '切割（切点不对）', items: [
+    { id: 'cut_pos', t: '切点位置不对', h: '切早了 / 切晚了' },
+    { id: 'cut_miss', t: '该切的地方没切', h: '人换了却连在一起' },
+    { id: 'cut_extra', t: '不该切的地方切了', h: '人没换却切了一刀' },
+    { id: 'cut_talk', t: '话没说完就断了', h: '句子被切断了' },
+    { id: 'cut_count', t: '段数不对', h: '多切了 / 少切了' },
+    { id: 'cut_whole', t: '说不上来，就是整体不对', h: '' },
+  ] },
+  { g: '混剪（成片不对）', items: [
+    { id: 'mix_count', t: '成片数量不够', h: '要的数量没排出来' },
+    { id: 'mix_dup', t: '成片重复太多', h: '看着像同一条换了顺序' },
+    { id: 'mix_mat', t: '素材选得不对', h: '挑到不合适的片段' },
+    { id: 'mix_copy', t: '文案不对', h: '配的文案有问题' },
+    { id: 'mix_look', t: '画面 / 比例 / 字幕有问题', h: '' },
+  ] },
+  { g: '工具（跑不动）', items: [
+    { id: 'tool_conn', t: '工具连不上', h: '网页提示连不上工具' },
+    { id: 'tool_err', t: '工具报错 / 中途停了', h: '任务卡住或失败' },
+    { id: 'tool_slow', t: '太慢了', h: '等太久' },
+    { id: 'tool_ui', t: '界面看不懂', h: '找不到按钮' },
+    { id: 'tool_other', t: '其他问题', h: '自己写' },
+  ] },
+];
+const FB_ALL = FB_GROUPS.flatMap(g => g.items);
+const fbTypeLabel = id => (FB_ALL.find(x => x.id === id) || {}).t || id;
+let FB_AUTO_BITS = '';   // 复核页机器自动查出来的问题，发送时一起带上
+
+function fbTypesHTML() {
+  return FB_GROUPS.map(g => `<div class="fb-grp"><div class="fb-grp-t">${esc(g.g)}</div><div class="fb-chips">`
+    + g.items.map(it => `<button type="button" class="chip" data-fbt="${esc(it.id)}" data-t="${esc(it.t)}">`
+      + `<span class="chip-t">${esc(it.t)}</span>`
+      + (it.h ? `<span class="chip-h">${esc(it.h)}</span>` : '') + '</button>').join('')
+    + '</div></div>').join('');
+}
+function fbBindChips(root) {
+  if (!root) return;
+  root.querySelectorAll('.chip[data-fbt]').forEach(b => b.onclick = () => b.classList.toggle('on'));
+}
+/* 复制但不弹提示（提示统一由调用方给，一次只说一件事） */
+function copyQuiet(text) {
+  const legacy = () => {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); ta.remove(); return true; }
+    catch (e) { ta.remove(); return false; }
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText)
+    return navigator.clipboard.writeText(text).then(() => true).catch(legacy);
+  return Promise.resolve(legacy());
+}
+function fbCtx() {
+  return {
+    job: JOB ? JOB.id : '',
+    stage: JOB ? JOB.stage : '',
+    page: location.hash ? location.hash.replace(/^#\/?/, '') : '首页',
+    tool_version: (ENV && ENV.tool && ENV.tool.version) || '',
+  };
+}
+function fbBuildText(types, text, auto, ctx) {
+  const L = ['【混剪工作台 · 客户反馈】', '时间：' + new Date().toLocaleString('zh-CN')];
+  if (ctx.job) L.push('任务：' + ctx.job);
+  if (ctx.stage) L.push('当前步骤：' + ctx.stage);
+  if (ctx.page) L.push('页面：' + ctx.page);
+  if (ctx.tool_version) L.push('工具版本：' + ctx.tool_version);
+  L.push('问题类型：' + (types.length ? types.map(fbTypeLabel).join('、') : '（没选类型）'));
+  L.push('', '我说的：', text || '（没写字）');
+  if (auto) L.push('', '机器自动查出来的问题：', auto);
+  return L.join('\n');
+}
+/* 发反馈。root 里要同时有 .chip（问题类型）和 textarea（客户原话）。 */
+async function fbSend(root, opt) {
+  opt = opt || {};
+  const types = [...root.querySelectorAll('.chip.on')].map(c => c.dataset.fbt);
+  const ta = root.querySelector('textarea');
+  const text = ta ? ta.value.trim() : '';
+  if (!types.length && !text) { toast('先选一个问题类型，或者写一句哪里不对', true); return; }
+  const btn = root.querySelector('[data-fb-send]');
+  const oldLabel = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '发送中…'; }
+  const ctx = Object.assign(fbCtx(), { auto: opt.auto ? opt.auto() : (root.closest('[data-fb-scope]') ? FB_AUTO_BITS : '') });
+  const labels = types.map(fbTypeLabel);
+  const body = fbBuildText(types, text, ctx.auto, ctx);
+  let saved = false, inboxed = false;
+  try {
+    const r = await post('/api/feedback', { types: labels, text, ctx });
+    saved = !!r.ok; inboxed = !!r.inboxed;
+    // 顺带存进任务：这样下次重切时，任务日志第一行就是客户反馈
+    if (JOB && (text || labels.length)) {
+      try { await post(`/api/jobs/${JOB.id}/feedback`, { text: body.slice(0, 2000) }); } catch (e) { }
+    }
+  } catch (e) { /* 工具连不上 → 至少把文本复制出去，客户粘贴给我一样能用 */ }
+  await copyQuiet(body);
+  if (btn) { btn.disabled = false; btn.textContent = oldLabel; }
+  if (saved) {
+    toast(inboxed
+      ? '已发给 WorkBuddy，内容也复制好了 —— 粘贴给他也行'
+      : '已发给 WorkBuddy，内容也复制好了 —— 粘贴给他也行');
+    if (ta) ta.value = '';
+    root.querySelectorAll('.chip.on').forEach(c => c.classList.remove('on'));
+  } else {
+    toast('工具连不上，内容已复制 —— 粘贴给 WorkBuddy 就行', true);
+  }
+}
+
+/* 全局反馈抽屉：任何页面都能提，不用先有任务 */
+async function openFeedback() {
+  drawer.classList.remove('hidden');
+  drawer.innerHTML = `<div class="row"><h2 class="grow">给 WorkBuddy 提个问题</h2><button class="btn sm" id="dx">关闭</button></div>
+    <div class="card tight" id="dfb-card">
+      <p class="hint" style="margin:0 0 10px">先选是哪一类问题（<b>可以多选</b>），再写一句具体位置。<b>不用懂技术</b>，选个大概意思就行。</p>
+      <div id="dfb-types">${fbTypesHTML()}</div>
+      <textarea id="dfb-text" rows="4" placeholder="例：11-26-3.mp4 的第 3 刀（55 秒）切早了，人还在说话。"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="btn primary" id="dfb-send" data-fb-send>发给 WorkBuddy</button>
+        <span class="hint">点完会存到你电脑上，同时把内容复制好，粘贴给 WorkBuddy 就行。</span>
+      </div>
+    </div>
+    <div class="card tight">
+      <div class="fb-auto-title">之前提过的</div>
+      <div id="dfb-list" class="hint">加载中…</div>
+    </div>`;
+  $('#dx').onclick = closeDrawer;
+  fbBindChips($('#dfb-types'));
+  $('#dfb-send').onclick = guard(() => fbSend($('#dfb-card'), {}));
+  try {
+    const r = await api('/api/feedback/list?limit=8');
+    const box = $('#dfb-list');
+    if (box) box.innerHTML = (r.items && r.items.length)
+      ? r.items.map(it => {
+        const m = (it.body || '').match(/- 时间：(.+)/);
+        const t = (it.body || '').match(/## 问题类型\n\n([\s\S]*?)\n\n/);
+        const tps = t ? t[1].split('\n').map(x => x.replace(/^-\s*/, '')).filter(Boolean) : [];
+        return `<div>· ${esc(m ? m[1] : '')}${tps.length ? ' · ' + esc(tps.join('、')) : ''}</div>`;
+      }).join('')
+      : '还没有提过问题。';
+  } catch (e) {
+    const box = $('#dfb-list');
+    if (box) box.textContent = '（工具没连上，暂时看不到历史反馈）';
+  }
+}
+
 $('#btn-settings').onclick = guard(openSettings);
+$('#btn-feedback').onclick = guard(openFeedback);
 $('#btn-history').onclick = guard(openHistory);
 
 /* ───────── 路由 ───────── */
