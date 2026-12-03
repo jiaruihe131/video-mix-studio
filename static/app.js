@@ -30,43 +30,79 @@ const SETUP_ZIP_URL = 'https://github.com/jiaruihe131/video-mix-studio/releases/
 const SETUP_ZIP_NAME = '个护家清混剪方案_video-mix-studio.zip';
 const setupLink = label => `<a href="${SETUP_ZIP_URL}" download="${SETUP_ZIP_NAME}" target="_blank" rel="noopener">${label}</a>`;
 
-/* GitHub Pages 上首次打开时，引导客户填本机后端地址（存 localStorage）。
-   本机直接开 localhost 时 API_BASE 为空=同源，不需要这一步。 */
-function ensureApiBase(force = false) {
+/* GitHub Pages 上打开时，自动探一遍本机工具在哪个地址上。
+   ⚠️ 2026-12-03 改法（原来用 prompt 让客户填地址）：
+      ① prompt 客户看不懂、还容易填错；
+      ② Chrome 138+ 的「本地网络访问」会直接拦截公网页面 → 本机的 fetch，
+         客户就算填对了地址也连不上 → 白填。
+      现在改成：自动探测三个常见本机地址，探不到就显示引导（带「打开本机工作台」按钮）。
+   本机直接开 localhost 时同源，不需要探测。 */
+async function ensureApiBase(force = false) {
   const localHost = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
   if ((API_BASE && !force) || localHost) return true;
-  const tip = prompt(
-    (force ? '刚才没连上你电脑上的混剪工具。再填一次地址试试。\n\n' : '第一次使用，先点「确定」打开网页。\n\n') +
-    '下面这个地址不用改，直接点确定。\n\n' +
-    '打开网页后按首页三步准备：\n' +
-    '1. 下载安装包，交给 WorkBuddy 装好\n' +
-    '2. 让 WorkBuddy 打开混剪工具，用的时候别关掉\n' +
-    '3. 回到网页上传视频、确认切点、开始混剪\n\n' +
-    '视频不会上传到网上，都在你自己电脑上处理。',
-    API_BASE || 'http://localhost:8765');
-  if (!tip) return false;
-  let v = tip.trim();
-  if (!/^https?:\/\//.test(v)) v = 'http://' + v;
-  API_BASE = v.replace(/\/$/, '');
-  localStorage.setItem('mix_api', API_BASE);
-  location.reload();
+  for (const c of LOCAL_CANDIDATES) {
+    try {
+      const r = await fetch(c + '/api/env', { cache: 'no-store' });
+      if (r.ok) {
+        API_BASE = c;
+        try { localStorage.setItem('mix_api', c); } catch (_) { }
+        return true;
+      }
+    } catch (e) { /* 这个地址不通，试下一个 */ }
+  }
+  showConnectError('连不上你电脑上的混剪工具。');
   return false;
 }
-function resetApiBase() {
-  localStorage.removeItem('mix_api');
+async function resetApiBase() {
+  try { localStorage.removeItem('mix_api'); } catch (_) { }
   API_BASE = '';
-  ensureApiBase(true);
+  if (await ensureApiBase(true)) location.reload();
+  else showConnectError('连不上你电脑上的混剪工具。');
 }
 
-const CONNECT_TIP = '连不上你电脑上的混剪工具。可能是工具没启动，也可能是工具出了点问题。';
+const CONNECT_TIP = '连不上你电脑上的混剪工具。可能是工具没启动，也可能是浏览器拦住了。';
+
+/* 本机工具地址候选：依次试，哪个通用哪个。
+   为什么要有多个：浏览器对 loopback 的处理不一致 ——
+   127.0.0.1 / localhost / [::1] 有时被系统或代理挡掉一个。 */
+const LOCAL_CANDIDATES = ['http://127.0.0.1:8765', 'http://localhost:8765', 'http://[::1]:8765'];
+const isLocalApi = b => !b || /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(b);
+function apiCandidates() {
+  const list = [];
+  if (API_BASE) list.push(API_BASE);
+  if (isLocalApi(API_BASE)) for (const c of LOCAL_CANDIDATES) if (!list.includes(c)) list.push(c);
+  return list;
+}
+/* 打开本机工作台（浏览器新标签）。
+   ⚠️ 这是 Chrome「本地网络访问」限制下最靠谱的出路：
+   那个限制只挡**网页里的子资源请求**（fetch / 视频 / 图片），
+   **顶级导航**（地址栏打开、window.open）到本机地址是允许的。
+   所以让客户直接在本机页面里用，功能全都不受影响。 */
+function openLocalApp() {
+  const url = 'http://localhost:8765/';
+  const w = window.open(url, '_blank');
+  if (!w) { toast('浏览器拦住了新窗口，请手动在地址栏打开：' + url, true); return; }
+  toast('已打开本机工作台（新标签），在那上面用就行');
+}
+
 const api = async (path, opt = {}) => {
-  let r;
-  try { r = await fetch(apiUrl(path), opt); }
-  catch (e) { showConnectError(); const err = new Error(CONNECT_TIP); err.net = true; throw err; }
-  const t = await r.text();
-  let j; try { j = JSON.parse(t); } catch { j = { error: t.slice(0, 200) }; }
-  if (!r.ok) throw new Error(j.error || ('请求失败 ' + r.status));
-  return j;
+  const cands = apiCandidates();
+  let netFail = 0;
+  for (const base of cands) {
+    let r;
+    try { r = await fetch(base + path, opt); }
+    catch (e) { netFail++; continue; }   // 网络层不通 → 换下一个地址试
+    const t = await r.text();
+    let j; try { j = JSON.parse(t); } catch { j = { error: t.slice(0, 200) }; }
+    if (!r.ok) throw new Error(j.error || ('请求失败 ' + r.status));
+    if (base !== API_BASE) {            // 记住这次能通的地址，下次直接用
+      API_BASE = base;
+      try { localStorage.setItem('mix_api', base); } catch (_) { }
+    }
+    return j;
+  }
+  showConnectError();
+  const err = new Error(CONNECT_TIP); err.net = true; throw err;
 };
 const post = (p, b = {}) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -82,15 +118,17 @@ function showConnectError(msg) {
   box.dataset.on = '1';
   box.className = 'connect-alert';
   box.innerHTML = `<b>⚠️ ${esc(msg || CONNECT_TIP)}</b>
-    <div style="margin-top:6px">👉 <span class="need">需要你操作：</span>先让 WorkBuddy 把工具重启一下（大多数情况是工具没开着，不是没装）。</div>
+    <div style="margin-top:6px">👉 <span class="need">最省事的办法：</span>点下面的<b>「打开本机工作台」</b>，用它打开的新标签继续做，就不会再被拦。</div>
     <ol>
-      <li>打开电脑上的 WorkBuddy，跟他说一句<b>「混剪工具连不上了，帮我重启一下」</b>。他重启好之后，<b>用的时候别把他关掉</b>。</li>
-      <li>回到这个网页，点下面的「重新连接」。首次弹窗里的地址不用改，直接点「确定」。</li>
-      <li>重启完还是连不上？说明工具装坏了：${setupLink('下载安装包（约 80 MB）')}，在 WorkBuddy 里把这个文件发给他，说一句<b>「重新安装混剪工具」</b>，他覆盖装一下就好（你上传的视频不会丢）。</li>
+      <li>点 <b>「打开本机工作台」</b>（上面那个按钮）。在新标签里做后面的事，功能完全一样。</li>
+      <li>新标签打不开？让 WorkBuddy 把工具重启一下 —— 跟他说一句<b>「混剪工具连不上了，帮我重启一下」</b>，重启好之后<b>用的时候别把他关掉</b>。</li>
+      <li>浏览器右上角如果弹了<b>「允许此网站访问本地网络」</b>之类的提示，点<b>允许</b>，再点「重新连接」。</li>
+      <li>还是不行？说明工具装坏了：${setupLink('下载安装包（约 80 MB）')}，在 WorkBuddy 里把这个文件发给他，说一句<b>「重新安装混剪工具」</b>，他覆盖装一下就好（你上传的视频不会丢）。</li>
     </ol>
     <div style="margin-top:8px">WorkBuddy 也修不好？<b>不用自己折腾</b>，点下面按钮把情况复制下来，发给你的对接人，他来帮你处理。</div>
-    <div class="row"><button class="btn primary sm" id="conn-retry">重新连接</button><button class="btn sm" id="conn-reset">地址不对，重新填</button><button class="btn sm" id="conn-copy">复制情况，发给对接人</button></div>`;
+    <div class="row"><button class="btn primary sm" id="conn-local">打开本机工作台</button><button class="btn sm" id="conn-retry">重新连接</button><button class="btn sm" id="conn-reset">地址不对，重新填</button><button class="btn sm" id="conn-copy">复制情况，发给对接人</button></div>`;
   $('#conn-retry').onclick = () => { clearConnectError(); probeConnection(); };
+  $('#conn-local').onclick = openLocalApp;
   $('#conn-reset').onclick = resetApiBase;
   $('#conn-copy').onclick = copySupportInfo;
 }
@@ -131,8 +169,7 @@ function clearConnectError() {
 }
 async function probeConnection() {
   try {
-    const r = await fetch(apiUrl('/api/env'), { cache: 'no-store' });
-    if (!r.ok) throw new Error('status ' + r.status);
+    await api('/api/env');   // 走候选地址回退，127.0.0.1 不通就试 localhost
     clearConnectError(); return true;
   } catch (e) { showConnectError(); return false; }
 }
@@ -405,6 +442,7 @@ function viewHome() {
   app.innerHTML = `
   <h1>短视频混剪工作台</h1>
   <p class="lead">上传素材，自动切成段落，确认后再按段位随机拼接出一批互不重复的成片。</p>
+  <div id="local-banner"></div>
   <div id="cloud-guide"></div>
   <div id="active-banner"></div>
   <div id="cmd-banner"></div>
@@ -435,9 +473,25 @@ function viewHome() {
   </div>
   <div id="home-env"></div>
   <div id="home-tool"></div>
-  ${IS_CLOUD ? '' : `<p class="hint" style="margin-top:18px">你现在打开的是<b>本机直连地址</b>，功能和网页版一样。想用固定网址：<a href="https://jiaruihe131.github.io/video-mix-studio/" target="_blank" rel="noopener">网页版地址</a>（推荐用这个）。</p>`}`;
+  ${IS_CLOUD ? `<p class="hint" style="margin-top:18px">⚠️ 你现在用的是<b>网上的网页版地址</b>。新版本浏览器会拦住「网页访问你电脑上的工具」，
+    所以<b>请改成直接打开本机地址</b>：<a href="http://localhost:8765/" target="_blank" rel="noopener">http://localhost:8765</a>
+    —— 功能完全一样，而且更稳。点上面的<b>「打开本机工作台」</b>也可以。</p>`
+    : `<p class="hint" style="margin-top:18px">你现在打开的是<b>本机地址</b>，功能都齐全。<b>平时就用这个地址</b>，
+    记到收藏栏里最方便（网上那个地址在有些浏览器上会被拦）。</p>`}`;
   $('#e-raw').onclick = guard(() => createJob('raw'));
   $('#e-packed').onclick = guard(() => createJob('packed'));
+  /* 「打开本机工作台」按钮：Chrome 138+ 会拦公网页面 → 本机的子资源请求，
+     但顶级导航到本机地址是允许的 —— 所以这一键是客户最省事的出路。 */
+  const lb = $('#local-banner');
+  if (lb) {
+    lb.innerHTML = `<div class="notice info" style="margin:12px 0 0">
+      <b>日常干活建议直接用本机地址</b>（<span class="code">http://localhost:8765</span>）——
+      有些浏览器会拦住「网上的网页访问你电脑上的工具」，用本机地址就没这问题。
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="open-local">打开本机工作台</button>
+      <span class="hint">新标签打开，功能完全一样</span></div></div>`;
+    const ob = $('#open-local');
+    if (ob) ob.onclick = openLocalApp;
+  }
   // 进行中的任务：返回首页后还能一键回到运行页，不会"找不到任务"
   const RUNNING = { queued: '等 WorkBuddy', splitting: '切割中', recutting: '重切中', mixing: '混剪中', review: '待确认切割', ready: '待混剪' };
   api('/api/jobs').then(jobs => {
@@ -490,10 +544,14 @@ function viewHome() {
       <ol style="margin:10px 0 0;padding-left:20px;line-height:1.9">
         <li><b>让 WorkBuddy 把工具打开</b>：跟他说一声要开始用混剪工具（或者「帮我重启一下混剪工具」），他会帮你启动。<b>用的时候别把他关掉。</b></li>
         <li><b>（如果他说什么都没装）</b>${setupLink('点这里下载安装包（约 80 MB）')}，下载的文件叫 <b>setup.zip</b>，在 WorkBuddy 里发给他，让他装好。<b>这一步没做，后面切视频、做混剪都没法用。</b></li>
-        <li><b>用 Chrome 或 Edge 打开这个网页</b>：第一次会弹个小窗口问你一个地址，<b>那个地址不用改，直接点「确定」就行</b>，以后就不用再填了。</li>
+        <li><b>用「本机工作台」这个页面干活</b>：点下面的<b>「打开本机工作台」</b>按钮（新标签打开 <span class="code">http://localhost:8765</span>）。
+          <b>以后就用这个地址，别用网上的那个</b>——新版本浏览器会拦住「网上的网页访问你电脑上的工具」，本机地址没这问题。</li>
       </ol>
       <b>切视频、做混剪这些活，都是 WorkBuddy 在你电脑上帮你干。</b>你在网页上传视频、确认切点、选好要怎么剪，然后按页面提示回到 WorkBuddy 说一句话，他就开始干活，做完网页上会自己冒出新结果。
+      <div class="row" style="margin-top:10px"><button class="btn primary" id="open-local2">打开本机工作台</button></div>
     </div>`;
+    const ol2 = $('#open-local2');
+    if (ol2) ol2.onclick = openLocalApp;
   }
   // 主动探一次本机工具：连不上就给客户看能照做的步骤，而不是等他点按钮才报 Failed to fetch
   probeConnection();
@@ -1964,4 +2022,5 @@ function route() {
   else viewHome();
 }
 window.addEventListener('hashchange', route);
-if (ensureApiBase()) route();
+/* 先探本机工具在不在，通了再进页面；探不到会自己弹出引导（带「打开本机工作台」按钮） */
+(async () => { if (await ensureApiBase()) route(); })();
