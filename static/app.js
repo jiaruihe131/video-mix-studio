@@ -28,8 +28,8 @@ const IS_CLOUD = !!API_BASE && !['localhost', '127.0.0.1', '::1'].includes(locat
 /* 安装包：客户从这里下载，交给 WorkBuddy 安装。文件约 80 MB。
    ⚠️ 2026-12-03：加上?v=版本号，一是让客户一眼看到版本、二是防浏览器/CDN 缓存旧包。
    每次升版本，改这里的 SETUP_VER 和 SETUP_DATE 两个常量（和 VERSION 文件保持一致）。 */
-const SETUP_VER = 'v20';
-const SETUP_DATE = '2026-12-03';
+const SETUP_VER = 'v21';
+const SETUP_DATE = '2026-12-04';
 /* ⚠️ 资产名本身就带版本号（setup-v19.zip）。
    以前资产叫 setup.zip，靠 <a download> 想改成中文名，但 GitHub 是跨域下载，
    浏览器会忽略 download 属性、直接用 URL 里的 setup.zip —— 客户重复下载就变成
@@ -245,14 +245,33 @@ function bindEnvFix(sel) {
    ⚠️ 2026-12-03 实测踩到：工具连开十几个小时后，探测会失败，
       网页就报「你的电脑还缺组件，引导去重装 2GB」—— 纯误报，组件一直都在。
       所以探测失败时：不报缺组件、不禁用按钮，只提示「再检查一次」。 */
-function envProbeFailed() { return !!(ENV && ENV.probe_error); }
-function needVoice() { return !!(ENV && !ENV.voice && !ENV.probe_error); }
+function envProbeFailed() { return !!(ENV && (ENV.probe_error || ENV.stale)); }
+function needVoice() { return !!(ENV && !ENV.voice && !ENV.probe_error && !ENV.stale); }
 
 /* 重新检查环境的按钮（首页 + 切割第一步 + 正在切割页都有） */
 function bindEnvRecheck(sel) {
   const b = $(sel);
   if (!b) return;
   b.onclick = () => recheckEnv(b);
+}
+
+/* ⚠️ 2026-12-04：进程失效时的「重启工具」按钮。
+   跟「装组件」是两回事 —— 组件都在，只要重启一下进程。
+   话术里必须写清楚「不用重装」，不然客户又去下 80MB 安装包。 */
+function bindEnvRestart(sel) {
+  const b = $(sel);
+  if (!b) return;
+  b.onclick = () => {
+    const dir = (ENV && ENV.skill_dir) || '';
+    let text = '请帮我把「混剪工具」重启一下。\n'
+      + '情况：网页提示进程已经失效（开着太久会这样，不是缺组件，**不需要重装**）。\n'
+      + '工具目录：\n  ' + (dir || '（在技能目录 video-mix-studio 下）') + '\n'
+      + '请运行里面的 webapp/restart.sh（Windows 用 restart.bat）重启，'
+      + '或者直接重新起 server.py --port 8765。\n'
+      + '重启完我刷新网页就行，已上传的视频和成片都不会丢。';
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('已复制，发给 WorkBuddy 就行'), () => fallbackCopy(text));
+    else fallbackCopy(text);
+  };
 }
 
 /* ── 工具版本体检 ────────────────────────────────────────────────
@@ -534,8 +553,14 @@ function viewHome() {
     if (!e.ffmpeg) miss.push('ffmpeg');
     if (!e.voice) miss.push('声纹组件（识别换人点需要，原片入口不可用）');
     if (!e.asr) miss.push('文案转写组件（不影响使用，但无法检查「话说完」）');
-    /* 探测失败 ≠ 缺组件。分开说，别让客户白重装一遍。 */
-    $('#home-env').innerHTML = e.probe_error
+    /* ⚠️ 2026-12-04：进程失效 ≠ 缺组件。
+       开着太久的进程会被系统收回文件访问权 → 页面 403、探测全 false。
+       这时候组件其实都在，**千万别让客户去重装 2GB**，只要重启工具。 */
+    $('#home-env').innerHTML = e.stale
+      ? `<div class="notice warn" style="margin-top:18px"><b>混剪工具的进程已经失效了</b>（开着太久会这样，不是你操作的问题）。
+         组件都还在，<b>不用重装</b>。让 WorkBuddy 把混剪工具重启一下就能接着用。
+         <div class="row" style="margin-top:8px"><button class="btn sm" id="env-restart">复制重启说明，发给 WorkBuddy</button><button class="btn sm" id="env-recheck-home">重新检查</button></div></div>`
+      : e.probe_error
       ? `<div class="notice warn" style="margin-top:18px">刚才<b>没检测成功</b>（不是缺组件）：多半是电脑刚睡醒或文件被占用。
          点「重新检查」再试一次；一直不行就让 WorkBuddy 把混剪工具重启一下。
          <div class="row" style="margin-top:8px"><button class="btn sm" id="env-recheck-home">重新检查</button></div></div>`
@@ -543,6 +568,7 @@ function viewHome() {
       ? `<div class="notice warn" style="margin-top:18px">运行环境缺少：${miss.map(esc).join('；')}。让 WorkBuddy 装好组件后刷新这个网页。<div class="row" style="margin-top:8px"><button class="btn sm" id="env-fix">复制安装指令，发给 WorkBuddy</button><button class="btn sm" id="env-recheck-home">装好了，重新检查</button></div></div>`
       : `<p class="hint" style="margin-top:16px">运行环境正常 · 可用磁盘 ${e.free_gb} GB · ${e.cpu} 核${e.speed && e.speed.per_video ? ' · 实测约 ' + fmtT(e.speed.per_video) + '切一条' : ''}</p>`;
     bindEnvFix('#env-fix');
+    bindEnvRestart('#env-restart');
     bindEnvRecheck('#env-recheck-home');
     // 工具版本体检：老版本 / 缺文件 → 提醒客户重装
     const ht = document.getElementById('home-tool');
