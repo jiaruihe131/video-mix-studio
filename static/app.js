@@ -773,7 +773,9 @@ function uploader(kind) {
 
 function busyCard(title, sub, eta, action) {
   // ⚠️ 已经在跑，但发现缺组件 → 明确告诉客户「这条跑不起来，点取消」，别让他干等。
-  const stuck = (ENV && !ENV.voice && JOB.stage === 'splitting')
+  // ⚠️ 2026-12-04：进程失效（stale）或探测失败时**不能**说缺组件 ——
+  //    那时候组件其实都在，会把客户引去白装一遍。改成只提示重启。
+  const stuck = (ENV && !ENV.voice && !ENV.stale && !ENV.probe_error && JOB.stage === 'splitting')
     ? `<div class="notice bad" style="margin:12px 0 4px">
         <b class="need">⚠️ 这条任务其实跑不起来：你的电脑缺「声纹组件」</b>
         <div class="hint" style="margin-top:6px">它会一直停在「识别换人点」，一条都切不出来。
