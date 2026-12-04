@@ -28,7 +28,7 @@ const IS_CLOUD = !!API_BASE && !['localhost', '127.0.0.1', '::1'].includes(locat
 /* 安装包：客户从这里下载，交给 WorkBuddy 安装。文件约 80 MB。
    ⚠️ 2026-12-03：加上?v=版本号，一是让客户一眼看到版本、二是防浏览器/CDN 缓存旧包。
    每次升版本，改这里的 SETUP_VER 和 SETUP_DATE 两个常量（和 VERSION 文件保持一致）。 */
-const SETUP_VER = 'v23';
+const SETUP_VER = 'v24';
 const SETUP_DATE = '2026-12-04';
 /* ⚠️ 资产名本身就带版本号（setup-v19.zip）。
    以前资产叫 setup.zip，靠 <a download> 想改成中文名，但 GitHub 是跨域下载，
@@ -76,6 +76,67 @@ async function resetApiBase() {
   API_BASE = '';
   if (await ensureApiBase(true)) location.reload();
   else showConnectError('连不上你电脑上的混剪工具。');
+}
+/* 「地址不对，重新填」——真的让客户填地址（2026-12-04 修）。
+   旧版这个按钮只清缓存+自动探测，探测失败又被 showConnectError 的防重复 guard 吞掉，
+   客户点了没有任何视觉变化；按钮叫「重新填」却不给填，名实不符。
+   现在弹一个自定义输入框（不用 prompt：丑、部分浏览器会拦、客户看不懂），
+   大白话说明 + 预填默认地址，填完存起来重连，每步都有 toast 反馈。
+   ⚠️ Chrome 138+ 拦「公网页面 → 本机 fetch」，云端填了也可能连不上；
+      所以卡片里明说「不知道就点打开本机工作台」，给客户正确出路。 */
+function askApiBase() {
+  let mask = $('#api-mask');
+  if (!mask) {
+    mask = document.createElement('div');
+    mask.id = 'api-mask';
+    mask.className = 'api-mask hidden';
+    document.body.appendChild(mask);
+  }
+  let urlApi = '', saved = '';
+  try { urlApi = new URLSearchParams(location.search).get('api') || ''; } catch (_) { }
+  try { saved = localStorage.getItem('mix_api') || ''; } catch (_) { }
+  const cur = urlApi || saved || 'http://127.0.0.1:8765';
+  mask.innerHTML = `
+    <div class="api-card">
+      <div class="api-title">填一下你电脑上混剪工具的地址</div>
+      <div class="api-tip">一般是下面这个，不用改。不确定就点「用默认地址」。</div>
+      <input id="api-input" class="api-input" type="text" spellcheck="false"
+             value="${esc(cur)}" placeholder="http://127.0.0.1:8765">
+      <div class="api-tip" style="margin-top:10px">不知道地址？点最下面的<b>「打开本机工作台」</b>最省事，不用填。</div>
+      <div class="row" style="margin-top:16px;justify-content:flex-end">
+        <button class="btn sm" id="api-cancel">取消</button>
+        <button class="btn sm" id="api-default">用默认地址</button>
+        <button class="btn primary sm" id="api-ok">用这个地址重新连</button>
+      </div>
+    </div>`;
+  mask.classList.remove('hidden');
+  const inp = $('#api-input');
+  try { inp.focus(); inp.select(); } catch (_) { }
+  const close = () => mask.classList.add('hidden');
+  $('#api-cancel').onclick = close;
+  $('#api-default').onclick = () => { inp.value = 'http://127.0.0.1:8765'; inp.focus(); };
+  mask.onclick = e => { if (e.target === mask) close(); };
+  const submit = guard(async () => {
+    let v = (inp.value || '').trim().replace(/\/+$/, '');
+    if (!v) { toast('地址别留空', true); return; }
+    if (!/^https?:\/\//i.test(v)) v = 'http://' + v;
+    close();
+    // 清掉 URL 里的 ?api= 参数：它优先级最高，不清的话填了也被它盖掉
+    try { history.replaceState(null, '', location.pathname); } catch (_) { }
+    try { localStorage.setItem('mix_api', v); } catch (_) { }
+    API_BASE = v;
+    clearConnectError();          // 先清 guard，否则探测失败时错误框不刷新
+    toast('正在用你填的地址连接…');
+    let ok = false;
+    try { await api('/api/env'); ok = true; } catch (_) { ok = false; }
+    if (ok) { toast('连上了，正在刷新'); setTimeout(() => location.reload(), 400); }
+    else {
+      clearConnectError();        // api() 内部可能已 show 过，再清一次
+      showConnectError('你填的地址连不上。最省事：点「打开本机工作台」，或者让 WorkBuddy 把工具重启一下。');
+    }
+  });
+  $('#api-ok').onclick = submit;
+  inp.onkeydown = e => { if (e.key === 'Enter') submit(); };
 }
 
 const CONNECT_TIP = '连不上你电脑上的混剪工具。可能是工具没启动，也可能是浏览器拦住了。';
@@ -147,7 +208,7 @@ function showConnectError(msg) {
     <div class="row"><button class="btn primary sm" id="conn-local">打开本机工作台</button><button class="btn sm" id="conn-retry">重新连接</button><button class="btn sm" id="conn-reset">地址不对，重新填</button><button class="btn sm" id="conn-copy">复制情况，发给对接人</button></div>`;
   $('#conn-retry').onclick = () => { clearConnectError(); probeConnection(); };
   $('#conn-local').onclick = openLocalApp;
-  $('#conn-reset').onclick = resetApiBase;
+  $('#conn-reset').onclick = askApiBase;
   $('#conn-copy').onclick = copySupportInfo;
 }
 /* 客户不用懂技术，点一下就把情况复制好，直接发给对接人 */
