@@ -294,3 +294,12 @@ h3{font-size:14px;margin:0 0 4px;font-weight:600}
 .sep{height:1px;background:var(--line);margin:18px 0}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line2);border-top-color:var(--brand);border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes sp{to{transform:rotate(360deg)}}
+
+/* 「地址不对，重新填」的弹窗（2026-12-04）——用大白话让客户填工具地址 */
+.api-mask{position:fixed;inset:0;z-index:95;background:rgba(16,24,40,.45);display:flex;align-items:center;justify-content:center;padding:18px}
+.api-mask.hidden{display:none}
+.api-card{background:#fff;border-radius:14px;padding:22px 24px;max-width:480px;width:100%;box-shadow:0 18px 50px rgba(16,24,40,.24);color:#101828}
+.api-title{font-size:17px;font-weight:700;margin-bottom:8px}
+.api-tip{font-size:13px;color:#5a6675;line-height:1.7}
+.api-input{width:100%;box-sizing:border-box;margin-top:12px;padding:11px 13px;font-size:14px;border:1.5px solid var(--line2,#d0d5dd);border-radius:8px;color:#101828;background:#fff}
+.api-input:focus{outline:none;border-color:var(--brand,#2563eb);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
