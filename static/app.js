@@ -28,7 +28,7 @@ const IS_CLOUD = !!API_BASE && !['localhost', '127.0.0.1', '::1'].includes(locat
 /* 安装包：客户从这里下载，交给 WorkBuddy 安装。文件约 80 MB。
    ⚠️ 2026-12-03：加上?v=版本号，一是让客户一眼看到版本、二是防浏览器/CDN 缓存旧包。
    每次升版本，改这里的 SETUP_VER 和 SETUP_DATE 两个常量（和 VERSION 文件保持一致）。 */
-const SETUP_VER = 'v24';
+const SETUP_VER = 'v23';
 const SETUP_DATE = '2026-12-04';
 /* ⚠️ 资产名本身就带版本号（setup-v19.zip）。
    以前资产叫 setup.zip，靠 <a download> 想改成中文名，但 GitHub 是跨域下载，
