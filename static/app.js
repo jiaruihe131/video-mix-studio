@@ -9,9 +9,9 @@ let REV_EXCL_CHANGED = false; // 手动排除名单有没有被客户改过（�
 
 /* ── API 地址 ─────────────────────────────────────────────────────
    本机部署：同源，API_BASE 留空。
-   GitHub Pages 部署：页面在 https://xxx.github.io，后端在本机 http://localhost:8765，
+   GitHub Pages 部署：页面在 https://xxx.github.io，后端在本机 http://127.0.0.1:8765，
    需要把 API_BASE 指到本机。三处配置（优先级从高到低）：
-     1) URL 参数 ?api=http://localhost:8765   （一次性，分享链接带参数最方便）
+     1) URL 参数 ?api=http://127.0.0.1:8765   （一次性，分享链接带参数最方便）
      2) localStorage.mix_api                  （浏览器记住）
      3) 默认：同源（''）                       （本机直接开 localhost 时）
    这样同一份前端既能放 GitHub Pages，也能直接由本机后端托管。
@@ -28,7 +28,7 @@ const IS_CLOUD = !!API_BASE && !['localhost', '127.0.0.1', '::1'].includes(locat
 /* 安装包：客户从这里下载，交给 WorkBuddy 安装。文件约 80 MB。
    ⚠️ 2026-12-03：加上?v=版本号，一是让客户一眼看到版本、二是防浏览器/CDN 缓存旧包。
    每次升版本，改这里的 SETUP_VER 和 SETUP_DATE 两个常量（和 VERSION 文件保持一致）。 */
-const SETUP_VER = 'v21';
+const SETUP_VER = 'v22';
 const SETUP_DATE = '2026-12-04';
 /* ⚠️ 资产名本身就带版本号（setup-v19.zip）。
    以前资产叫 setup.zip，靠 <a download> 想改成中文名，但 GitHub 是跨域下载，
@@ -97,7 +97,7 @@ function apiCandidates() {
    **顶级导航**（地址栏打开、window.open）到本机地址是允许的。
    所以让客户直接在本机页面里用，功能全都不受影响。 */
 function openLocalApp() {
-  const url = 'http://localhost:8765/';
+  const url = 'http://127.0.0.1:8765/';
   const w = window.open(url, '_blank');
   if (!w) { toast('浏览器拦住了新窗口，请手动在地址栏打开：' + url, true); return; }
   toast('已打开本机工作台（新标签），在那上面用就行');
@@ -512,7 +512,7 @@ function viewHome() {
   <div id="home-env"></div>
   <div id="home-tool"></div>
   ${IS_CLOUD ? `<p class="hint" style="margin-top:18px">⚠️ 你现在用的是<b>网上的网页版地址</b>。新版本浏览器会拦住「网页访问你电脑上的工具」，
-    所以<b>请改成直接打开本机地址</b>：<a href="http://localhost:8765/" target="_blank" rel="noopener">http://localhost:8765</a>
+    所以<b>请改成直接打开本机地址</b>：<a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">http://127.0.0.1:8765</a>
     —— 功能完全一样，而且更稳。点上面的<b>「打开本机工作台」</b>也可以。</p>`
     : `<p class="hint" style="margin-top:18px">你现在打开的是<b>本机地址</b>，功能都齐全。<b>平时就用这个地址</b>，
     记到收藏栏里最方便（网上那个地址在有些浏览器上会被拦）。</p>`}`;
@@ -523,7 +523,7 @@ function viewHome() {
   const lb = $('#local-banner');
   if (lb) {
     lb.innerHTML = `<div class="notice info" style="margin:12px 0 0">
-      <b>日常干活建议直接用本机地址</b>（<span class="code">http://localhost:8765</span>）——
+      <b>日常干活建议直接用本机地址</b>（<span class="code">http://127.0.0.1:8765</span>）——
       有些浏览器会拦住「网上的网页访问你电脑上的工具」，用本机地址就没这问题。
       <div class="row" style="margin-top:8px"><button class="btn sm" id="open-local">打开本机工作台</button>
       <span class="hint">新标签打开，功能完全一样</span></div></div>`;
@@ -590,7 +590,7 @@ function viewHome() {
         <li><b>让 WorkBuddy 把工具打开</b>：跟他说一声要开始用混剪工具（或者「帮我重启一下混剪工具」），他会帮你启动。<b>用的时候别把他关掉。</b></li>
         <li><b>（如果他说什么都没装）</b>${setupLink('点这里下载安装包（约 80 MB）')}，下载的文件叫 <b>setup-${SETUP_VER}.zip</b>，在 WorkBuddy 里发给他，让他装好。<b>这一步没做，后面切视频、做混剪都没法用。</b><span class="hint">文件名里 ${SETUP_VER} 就是版本号；重复下载时看到「(1)」，那只是浏览器怕覆盖旧文件，不是版本不对。</span></li>
         <li><b>（如果只是「声纹没装 / 提示切不了」）</b>不用重下整套，${voiceKitLink('单独下载声纹组件（约 83 MB）')}，文件名叫 <b>voice-kit-${SETUP_VER}.zip</b>，同样发给 WorkBuddy 装一下就行。</li>
-        <li><b>用「本机工作台」这个页面干活</b>：点下面的<b>「打开本机工作台」</b>按钮（新标签打开 <span class="code">http://localhost:8765</span>）。
+        <li><b>用「本机工作台」这个页面干活</b>：点下面的<b>「打开本机工作台」</b>按钮（新标签打开 <span class="code">http://127.0.0.1:8765</span>）。
           <b>以后就用这个地址，别用网上的那个</b>——新版本浏览器会拦住「网上的网页访问你电脑上的工具」，本机地址没这问题。</li>
       </ol>
       <b>切视频、做混剪这些活，都是 WorkBuddy 在你电脑上帮你干。</b>你在网页上传视频、确认切点、选好要怎么剪，然后按页面提示回到 WorkBuddy 说一句话，他就开始干活，做完网页上会自己冒出新结果。
