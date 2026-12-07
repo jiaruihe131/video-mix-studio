@@ -197,38 +197,36 @@ function showConnectError(msg) {
   box.dataset.on = '1';
   box.className = 'connect-alert';
   box.innerHTML = `<b>⚠️ ${esc(msg || CONNECT_TIP)}</b>
-    <div style="margin-top:6px">👉 <span class="need">最省事的办法：</span>点下面的<b>「打开本机工作台」</b>，用它打开的新标签继续做，就不会再被拦。</div>
-    <ol>
-      <li>点 <b>「打开本机工作台」</b>（上面那个按钮）。在新标签里做后面的事，功能完全一样。</li>
-      <li>新标签打不开？让 WorkBuddy 把工具重启一下 —— 跟他说一句<b>「混剪工具连不上了，帮我重启一下」</b>，重启好之后<b>用的时候别把他关掉</b>。</li>
-      <li>浏览器右上角如果弹了<b>「允许此网站访问本地网络」</b>之类的提示，点<b>允许</b>，再点「重新连接」。</li>
-      <li>还是不行？说明工具装坏了：${setupLink('下载安装包（约 80 MB）')}，在 WorkBuddy 里把这个文件发给他，说一句<b>「重新安装混剪工具」</b>，他覆盖装一下就好（你上传的视频不会丢）。</li>
-    </ol>
-    <div style="margin-top:8px">WorkBuddy 也修不好？<b>不用自己折腾</b>，点下面按钮把情况复制下来，发给你的对接人，他来帮你处理。</div>
-    <div class="row"><button class="btn primary sm" id="conn-local">打开本机工作台</button><button class="btn sm" id="conn-retry">重新连接</button><button class="btn sm" id="conn-reset">地址不对，重新填</button><button class="btn sm" id="conn-copy">复制情况，发给对接人</button></div>`;
+    <div style="margin-top:8px;background:#fff8e6;border-left:4px solid #f59e0b;padding:10px 12px;border-radius:6px">
+      <div style="font-size:15px;font-weight:700;color:#92400e">👉 这个网页修不了，去找 WorkBuddy 说一句话就好</div>
+      <div style="margin-top:6px;line-height:1.8">你电脑上干活的那个工具没开着（或者累了要重启）。<b>网页这边点什么都没用</b>，要点的是让 WorkBuddy 把它打开。</div>
+      <div style="margin-top:6px;line-height:1.8">直接跟 WorkBuddy 说这句：<b>「混剪工具连不上了，帮我重启一下」</b>。他弄好之后你<b>回到这个网页刷新一下</b>就行。</div>
+      <div class="row" style="margin-top:10px"><button class="btn primary sm" id="conn-copy">复制这句话发给 WorkBuddy</button></div>
+    </div>
+    <div style="margin-top:10px;font-size:13px;color:#5a6675;line-height:1.8">
+      <b>几点说明：</b><br>
+      · 重启好<b>别把 WorkBuddy 关掉</b>，工具是它开着的，关了就又断了。<br>
+      · 你上传的视频、做好的成片都还在，重启不会丢。<br>
+      · WorkBuddy 说工具好好的？让他看一下是不是浏览器拦了本机访问，或者<b>直接用本机地址打开工作台</b>（下面第一个按钮）。
+    </div>
+    <div class="row" style="margin-top:10px"><button class="btn sm" id="conn-local">打开本机工作台</button><button class="btn sm" id="conn-retry">重新连接（工具已开再点）</button><button class="btn sm" id="conn-reset">地址不对，重新填</button></div>`;
   $('#conn-retry').onclick = () => { clearConnectError(); probeConnection(); };
   $('#conn-local').onclick = openLocalApp;
   $('#conn-reset').onclick = askApiBase;
   $('#conn-copy').onclick = copySupportInfo;
 }
-/* 客户不用懂技术，点一下就把情况复制好，直接发给对接人 */
+/* 客户不用懂技术，点一下就把「让 WorkBuddy 重启工具」这句话复制好。
+   2026-12-07 改：红框主推找 WorkBuddy，不再让客户干点「重新连接」——
+   工具没开时那个按钮点一百次也没用，只会让人越点越烦。 */
 function copySupportInfo() {
-  const ua = navigator.userAgent;
-  const browser = ua.includes('Edg/') ? 'Edge' : ua.includes('Chrome/') ? 'Chrome' : ua.includes('Safari/') ? 'Safari' : '其它浏览器';
-  const text = [
-    '混剪工具连不上，我按网页上的步骤做了还是不行。',
-    '时间：' + new Date().toLocaleString('zh-CN'),
-    '浏览器：' + browser,
-    '网页地址：' + location.href,
-    '工具地址：' + (API_BASE || '本机默认地址')
-  ].join('\n');
-  const ok = () => toast('情况说明已复制，直接发给你的对接人就行');
+  const text = '混剪工具连不上了，帮我重启一下';
+  const ok = () => toast('这句话已复制，发给 WorkBuddy 就行');
   const fallback = () => {
     const ta = document.createElement('textarea');
     ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
     document.body.appendChild(ta); ta.select();
     try { document.execCommand('copy'); ok(); }
-    catch (e) { toast('复制不了，请把这段话发给对接人：' + text.replace(/\n/g, ' / '), true); }
+    catch (e) { toast('复制不了，请把这句话发给 WorkBuddy：' + text, true); }
     ta.remove();
   };
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok).catch(fallback);
