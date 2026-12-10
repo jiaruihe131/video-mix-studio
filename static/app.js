@@ -48,27 +48,54 @@ function setupNotice() {
   </div>`;
 }
 
-/* GitHub Pages 上打开时，自动探一遍本机工具在哪个地址上。
-   ⚠️ 2026-12-03 改法（原来用 prompt 让客户填地址）：
-      ① prompt 客户看不懂、还容易填错；
-      ② Chrome 138+ 的「本地网络访问」会直接拦截公网页面 → 本机的 fetch，
-         客户就算填对了地址也连不上 → 白填。
-      现在改成：自动探测三个常见本机地址，探不到就显示引导（带「打开本机工作台」按钮）。
+/* GitHub Pages 上打开时，自动探一遍本机工具在哪个地址上，并自己把地址修好。
+   ⚠️ 2026-12-10 改法：客户打开就红框，绝大多数是「本机工具没开 / 地址缓存过期」。
+      旧版两个坑：① localStorage 里有地址就无条件相信、根本不验证，地址过期了也照用；
+                  ② 只探一轮，WorkBuddy 刚把工具拉起来、端口还没 bind 完就误判红框。
+      现在：缓存地址也要真探一次；探不通就自动换候选；一轮全不通等 1.2 秒再探一轮
+      （覆盖工具正在启动的情况）；全不通才清掉过期缓存并显示引导。
    本机直接开 localhost 时同源，不需要探测。 */
-async function ensureApiBase(force = false) {
-  const localHost = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
-  if ((API_BASE && !force) || localHost) return true;
-  for (const c of LOCAL_CANDIDATES) {
-    try {
-      const r = await fetch(c + '/api/env', { cache: 'no-store' });
-      if (r.ok) {
-        API_BASE = c;
-        try { localStorage.setItem('mix_api', c); } catch (_) { }
+
+/* 探一个地址通不通，加超时，避免某个地址卡住拖死整轮 */
+function timeoutSignal(ms) {
+  try { return AbortSignal.timeout(ms); } catch (_) { return undefined; }
+}
+async function probeBase(base, ms = 1800) {
+  try {
+    const r = await fetch(base + '/api/env', { cache: 'no-store', signal: timeoutSignal(ms) });
+    return !!r.ok;
+  } catch (e) { return false; }
+}
+/* 多地址、多轮探测。哪个通就记住哪个，下次直接用。 */
+async function probeWithRetry(order, rounds = 2, gap = 1200) {
+  for (let round = 0; round < rounds; round++) {
+    for (const c of order) {
+      if (await probeBase(c)) {
+        if (c !== API_BASE) {
+          API_BASE = c;
+          try { localStorage.setItem('mix_api', c); } catch (_) { }
+        }
         return true;
       }
-    } catch (e) { /* 这个地址不通，试下一个 */ }
+    }
+    if (round < rounds - 1) await new Promise(r => setTimeout(r, gap));  // 等工具启动完
   }
-  showConnectError('连不上你电脑上的混剪工具。');
+  return false;
+}
+async function ensureApiBase(force = false) {
+  const localHost = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
+  if (localHost) return true;
+  // 候选顺序：URL 参数 / 缓存里记的地址优先，其次三个常见本机地址；去重
+  let saved = '';
+  try { saved = (new URLSearchParams(location.search).get('api') || localStorage.getItem('mix_api') || '').replace(/\/+$/, ''); } catch (_) { }
+  const order = [];
+  if (saved) order.push(saved);
+  for (const c of LOCAL_CANDIDATES) if (!order.includes(c)) order.push(c);
+  if (await probeWithRetry(order)) return true;
+  // 全不通：缓存里的地址多半过期了，清掉，免得下次继续被它带偏
+  try { localStorage.removeItem('mix_api'); } catch (_) { }
+  API_BASE = '';
+  showConnectError();
   return false;
 }
 async function resetApiBase() {
@@ -245,10 +272,10 @@ function clearConnectError() {
   box.dataset.on = ''; box.className = 'hidden'; box.innerHTML = '';
 }
 async function probeConnection() {
-  try {
-    await api('/api/env');   // 走候选地址回退，127.0.0.1 不通就试 localhost
-    clearConnectError(); return true;
-  } catch (e) { showConnectError(); return false; }
+  // 用带重试的探测：一轮不通时，工具可能正在启动，等一下再探一轮，别急着甩红框
+  const cands = apiCandidates();
+  if (await probeWithRetry(cands)) { clearConnectError(); return true; }
+  showConnectError(); return false;
 }
 const fmtSize = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
 const fmtT = s => { s = Math.round(s); return s >= 60 ? Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒' : s + ' 秒'; };
@@ -658,8 +685,7 @@ function viewHome() {
     const ol2 = $('#open-local2');
     if (ol2) ol2.onclick = openLocalApp;
   }
-  // 主动探一次本机工具：连不上就给客户看能照做的步骤，而不是等他点按钮才报 Failed to fetch
-  probeConnection();
+  // 本机地址自检已由启动时 ensureApiBase() 在后台统一做，这里不再重复探
 }
 async function createJob(mode) {
   const j = await post('/api/jobs', { mode });
@@ -2129,5 +2155,10 @@ function route() {
   else viewHome();
 }
 window.addEventListener('hashchange', route);
-/* 先探本机工具在不在，通了再进页面；探不到会自己弹出引导（带「打开本机工作台」按钮） */
-(async () => { if (await ensureApiBase()) route(); })();
+/* 2026-12-10：页面先秒开，本机地址自检放后台跑。
+   ⚠️ 旧版 await ensureApiBase() 会阻塞渲染：工具没开时要盯着空白页等十几秒，
+      而且没连上就不 route()，客户连「打开本机工作台」按钮都看不到。
+      现在页面立刻出来，后台自己探地址、自己修；连上了静默，连不上才浮引导框。
+      期间客户若先点了按钮，api() 自带的候选回退也能兜住。 */
+route();
+ensureApiBase();
