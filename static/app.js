@@ -225,16 +225,16 @@ function showConnectError(msg) {
   box.className = 'connect-alert';
   box.innerHTML = `<b>⚠️ ${esc(msg || CONNECT_TIP)}</b>
     <div style="margin-top:8px;background:#fff8e6;border-left:4px solid #f59e0b;padding:10px 12px;border-radius:6px">
-      <div style="font-size:15px;font-weight:700;color:#92400e">👉 这个网页修不了，去找 WorkBuddy 说一句话就好</div>
-      <div style="margin-top:6px;line-height:1.8">你电脑上干活的那个工具没开着（或者累了要重启）。<b>网页这边点什么都没用</b>，要点的是让 WorkBuddy 把它打开。</div>
-      <div style="margin-top:6px;line-height:1.8">直接跟 WorkBuddy 说这句：<b>「混剪工具连不上了，帮我重启一下」</b>。他弄好之后你<b>回到这个网页刷新一下</b>就行。</div>
+      <div style="font-size:15px;font-weight:700;color:#92400e">👉 双击「打开混剪工作台」图标，一下就好</div>
+      <div style="margin-top:6px;line-height:1.8">本机常驻服务暂时没连上。<b>网页这边点什么都没用</b>：回到桌面双击一次<b>「打开混剪工作台」</b>，它会自动把常驻服务重新注册并打开工作台，之后不用再管。</div>
+      <div style="margin-top:6px;line-height:1.8">双击后<b>回到这个网页刷新一下</b>就行。要是双击也打不开，再跟 WorkBuddy 说：<b>「混剪工具连不上了，帮我重启一下」</b>。</div>
       <div class="row" style="margin-top:10px"><button class="btn primary sm" id="conn-copy">复制这句话发给 WorkBuddy</button></div>
     </div>
     <div style="margin-top:10px;font-size:13px;color:#5a6675;line-height:1.8">
       <b>几点说明：</b><br>
-      · 重启好<b>别把 WorkBuddy 关掉</b>，工具是它开着的，关了就又断了。<br>
+      · 服务装好后是<b>系统常驻</b>的，不依赖 WorkBuddy 开着，关掉 WorkBuddy 也不会断。<br>
       · 你上传的视频、做好的成片都还在，重启不会丢。<br>
-      · WorkBuddy 说工具好好的？让他看一下是不是浏览器拦了本机访问，或者<b>直接用本机地址打开工作台</b>（下面第一个按钮）。
+      · 还是连不上？可能是浏览器拦了本机访问，<b>直接用本机地址打开工作台</b>（下面第一个按钮）。
     </div>
     <div class="row" style="margin-top:10px"><button class="btn sm" id="conn-local">打开本机工作台</button><button class="btn sm" id="conn-retry">重新连接（工具已开再点）</button><button class="btn sm" id="conn-reset">地址不对，重新填</button></div>`;
   $('#conn-retry').onclick = () => { clearConnectError(); probeConnection(); };
@@ -539,24 +539,27 @@ const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(
 
 /* ───────── 步骤条 ───────── */
 const FLOW = {
-  raw: ['上传原片', '确认素材框架', '自动切割', '确认切割效果', '选择模型混剪'],
-  packed: ['打包指引', '上传切片', '体检', '选择模型混剪'],
+  raw: ['上传原片', '确认素材框架', '自动切割', '确认切割效果', '选择模型混剪', '更换背景音乐'],
+  packed: ['打包指引', '上传切片', '体检', '选择模型混剪', '更换背景音乐'],
 };
 function stepIndex(job) {
   const s = job.stage;
   if (job.mode === 'raw') {
     if (s === 'queued' || s === 'splitting' || s === 'recutting') return 2;
     if (s === 'review') return 3;
-    if (['ready', 'mixing', 'done'].includes(s)) return 4;
+    if (['ready', 'mixing'].includes(s)) return 4;
+    if (s === 'done') return 5;
     return job.framework_ack ? 1 : (job.files.length ? 1 : 0);
   }
-  if (['ready', 'mixing', 'done'].includes(s)) return 3;
+  if (s === 'done') return 4;
+  if (['ready', 'mixing'].includes(s)) return 3;
   return job.files.length ? 2 : 1;
 }
 function stepsBar(job) {
   const cur = stepIndex(job);
+  const last = FLOW[job.mode].length - 1;
   return `<ol class="steps">${FLOW[job.mode].map((n, i) =>
-    `<li class="${i < cur ? 'done' : i === cur ? 'cur' : ''}">${n}</li>`).join('')}</ol>`;
+    `<li class="${i < cur ? 'done' : i === cur ? 'cur' : ''}"${i === last && job.stage === 'done' ? ' id="step-bgm" style="cursor:pointer"' : ''}>${n}</li>`).join('')}</ol>`;
 }
 
 /* ───────── 首页：两个入口 ───────── */
@@ -597,11 +600,11 @@ function viewHome() {
   </div>
   <div id="home-env"></div>
   <div id="home-tool"></div>
-  ${IS_CLOUD ? `<p class="hint" style="margin-top:18px">⚠️ 你现在用的是<b>网上的网页版地址</b>。新版本浏览器会拦住「网页访问你电脑上的工具」，
-    所以<b>请改成直接打开本机地址</b>：<a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">http://127.0.0.1:8765</a>
+  ${IS_CLOUD ? `<p class="hint" style="margin-top:18px">你现在用的是<b>网上的网页版地址</b>，也能正常操作。
+    不过切视频、做混剪都在你自己电脑上跑，<b>建议到本机工作台操作</b>：<a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">http://127.0.0.1:8765</a>
     —— 功能完全一样，而且更稳。点上面的<b>「打开本机工作台」</b>也可以。</p>`
     : `<p class="hint" style="margin-top:18px">你现在打开的是<b>本机地址</b>，功能都齐全。<b>平时就用这个地址</b>，
-    记到收藏栏里最方便（网上那个地址在有些浏览器上会被拦）。</p>`}`;
+    记到收藏栏里最方便（网上那个地址也能用，不过本机更稳）。</p>`}`;
   $('#e-raw').onclick = guard(() => createJob('raw'));
   $('#e-packed').onclick = guard(() => createJob('packed'));
   /* 「打开本机工作台」按钮：Chrome 138+ 会拦公网页面 → 本机的子资源请求，
@@ -609,8 +612,8 @@ function viewHome() {
   const lb = $('#local-banner');
   if (lb) {
     lb.innerHTML = `<div class="notice info" style="margin:12px 0 0">
-      <b>日常干活建议直接用本机地址</b>（<span class="code">http://127.0.0.1:8765</span>）——
-      有些浏览器会拦住「网上的网页访问你电脑上的工具」，用本机地址就没这问题。
+      <b>日常干活建议到本机工作台操作</b>（<span class="code">http://127.0.0.1:8765</span>）——
+      这个网页也能正常用，不过视频和成片都在本机处理，用本机地址更稳、更顺手。
       <div class="row" style="margin-top:8px"><button class="btn sm" id="open-local">打开本机工作台</button>
       <span class="hint">新标签打开，功能完全一样</span></div></div>`;
     const ob = $('#open-local');
@@ -676,10 +679,9 @@ function viewHome() {
         <li><b>让 WorkBuddy 把工具打开</b>：跟他说一声要开始用混剪工具（或者「帮我重启一下混剪工具」），他会帮你启动。<b>用的时候别把他关掉。</b></li>
         <li><b>（如果他说什么都没装）</b>${setupLink('点这里下载安装包（约 80 MB）')}，下载的文件叫 <b>setup-${SETUP_VER}.zip</b>，在 WorkBuddy 里发给他，让他装好。<b>这一步没做，后面切视频、做混剪都没法用。</b><span class="hint">文件名里 ${SETUP_VER} 就是版本号；重复下载时看到「(1)」，那只是浏览器怕覆盖旧文件，不是版本不对。</span></li>
         <li><b>（如果只是「声纹没装 / 提示切不了」）</b>不用重下整套，${voiceKitLink('单独下载声纹组件（约 83 MB）')}，文件名叫 <b>voice-kit-${SETUP_VER}.zip</b>，同样发给 WorkBuddy 装一下就行。</li>
-        <li><b>用「本机工作台」这个页面干活</b>：点下面的<b>「打开本机工作台」</b>按钮（新标签打开 <span class="code">http://127.0.0.1:8765</span>）。
-          <b>以后就用这个地址，别用网上的那个</b>——新版本浏览器会拦住「网上的网页访问你电脑上的工具」，本机地址没这问题。</li>
+        <li><b>建议到本机工作台操作</b>：点下面的<b>「打开本机工作台」</b>按钮（新标签打开 <span class="code">http://127.0.0.1:8765</span>）。
+          <b>这个网页也能正常用</b>，不过切视频、下载成片都在本机跑，用本机地址更稳、更顺手，建议平时收藏这个地址。</li>
       </ol>
-      <b>切视频、做混剪这些活，都是 WorkBuddy 在你电脑上帮你干。</b>你在网页上传视频、确认切点、选好要怎么剪，然后按页面提示回到 WorkBuddy 说一句话，他就开始干活，做完网页上会自己冒出新结果。
       <div class="row" style="margin-top:10px"><button class="btn primary" id="open-local2">打开本机工作台</button></div>
     </div>`;
     const ol2 = $('#open-local2');
@@ -739,7 +741,7 @@ function render() {
   if (j.stage === 'error') body = viewError();
   else if (j.mode === 'raw') body = viewRaw();
   else body = viewPacked();
-  app.innerHTML = head + stepsBar(j) + body;
+  app.innerHTML = head + stepsBar(j) + body + bgmPanelShell(j);
   $('#back').onclick = viewHome;
   bind();
   bindEnvFix('#env-fix2');     // 切割第一步的环境提示按钮
@@ -1634,9 +1636,13 @@ function doneView() {
   const clipBtn = isRaw
     ? `<a class="btn" href="${apiUrl(`/api/jobs/${JOB.id}/clips-zip`)}" title="把切好的片段全部打包下载，附赠一张对照表说明每段来自哪条原片">下载切片</a>`
     : '';
+  const bgmStepNo = FLOW[JOB.mode].length;
   return `<div class="card"><div class="card-h"><div><h2>混剪完成</h2>
     <p class="muted" style="margin:0">共 ${m.done || 0} 条${m.used_model && m.used_model !== 'rules' ? ' · 已用模型评审' : ' · 内置规则引擎'}</p></div>
     <div class="row">${dlBtn}${clipBtn}<a class="btn primary" href="${apiUrl(`/api/jobs/${JOB.id}/download`)}">下载成片</a></div></div>
+    <div class="notice info step6-cta"><div><b>第 ${bgmStepNo} 步 · 更换背景音乐（可选）</b>
+      <div class="hint" style="margin-top:4px">部分成片要换 BGM？挑出来直接在网页配好再下载，不用导出去别的平台加工；原成片保持不变。</div></div>
+      <button class="btn primary big" id="bgm-open">下一步：更换背景音乐 →</button></div>
     ${isRaw ? `<p class="hint" style="margin:0 0 12px"><b>三个下载的区别：</b>「下载清单」= 混剪用了哪几段、每条成片怎么拼的；「下载切片」= 切好的片段原样打包（字母是第几个位置、数字是第几条原片，同一字母的片段可以互相替换）；「下载成片」= 拼好的成片视频。</p>` : ''}
     ${m.llm_error ? `<div class="notice warn">所选模型调用失败（${esc(m.llm_error)}），已自动改用内置规则引擎，成片不受影响。</div>` : ''}
     ${m.advice ? `<div class="notice info"><b>模型评审意见</b><div style="white-space:pre-wrap;margin-top:6px">${esc(m.advice)}</div></div>` : ''}
@@ -1669,6 +1675,233 @@ async function loadOutputs() {
       ${bar}</div>`;
   }).join('') +
     (list.length > 60 ? `<p class="hint" style="grid-column:1/-1">仅预览前 60 条，全部请点「下载成片」（共 ${list.length} 条）。</p>` : '');
+  initBgmPanel();
+}
+
+/* ───────── 成片重新配音乐（独立子功能，默认折叠，不影响原成片与主流程） ───────── */
+const BGM = { cfg: null, open: false, timer: null, picked: new Set(), mode: 'whole',
+              rows: [{ start: '0', end: '60', file: '' }], segMap: {} };
+let bgmSetOpen = null;
+function bgmPanelShell(j) {
+  if (!j || j.stage !== 'done') return '';
+  const n = FLOW[j.mode].length;
+  return `<div class="card step6-card" id="bgm-card"><div class="card-h"><div><h2>第 ${n} 步 · 更换背景音乐</h2>
+    <p class="muted" style="margin:0">挑几条成片换背景音乐，配好直接在网页下载，不用再导出去别的平台加工。原成片不会变。</p></div>
+    <button class="btn primary" id="bgm-toggle">展开第 ${n} 步配乐</button></div>
+    <div id="bgm-body" style="display:none"><p class="muted">正在读取…</p></div></div>`;
+}
+function bgmUrl(path) { return apiUrl(`/api/jobs/${JOB.id}/bgm${path}`); }
+function bgmStopPoll() { if (BGM.timer) { clearInterval(BGM.timer); BGM.timer = null; } }
+async function initBgmPanel() {
+  const host = $('#bgm-body'); if (!host) return;
+  try { BGM.cfg = await api(`/api/jobs/${JOB.id}/bgm/config`); }
+  catch (e) { host.innerHTML = `<p class="muted">配乐功能暂时读不到：${esc(e.message || '请稍后再试')}</p>`; return; }
+  const btn = $('#bgm-toggle');
+  bgmSetOpen = (open, scroll) => {
+    BGM.open = !!open;
+    host.style.display = BGM.open ? 'block' : 'none';
+    if (btn) btn.textContent = BGM.open ? '收起配乐' : `展开第 ${FLOW[JOB.mode].length} 步配乐`;
+    if (BGM.open) renderBgmBody();
+    if (scroll && BGM.open) {
+      const card = $('#bgm-card');
+      if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+  if (btn) btn.onclick = () => bgmSetOpen(!BGM.open, false);
+  const top = $('#bgm-open');
+  if (top) top.onclick = () => bgmSetOpen(true, true);
+  if (BGM.open) renderBgmBody();
+}
+function bgmMusicOptions(sel, placeholder) {
+  const files = (BGM.cfg && BGM.cfg.files) || [];
+  return `<option value="">${esc(placeholder || '不配音乐')}</option>` +
+    files.map(f => `<option value="${esc(f)}" ${sel === f ? 'selected' : ''}>${esc(f)}</option>`).join('');
+}
+function renderBgmBody() {
+  const host = $('#bgm-body'); if (!host || !BGM.cfg) return;
+  const cfg = BGM.cfg, st = cfg.status || {};
+  const outputList = (st.outputs || cfg.outputs || []).slice().reverse();
+  const segs = cfg.segments || [];
+  const pickedN = BGM.picked.size;
+  const musicList = (cfg.files || []).map(f =>
+    `<span class="pill-line">${esc(f)} <a href="javascript:;" data-bgm-del="${esc(f)}">删</a></span>`).join(' ');
+  host.innerHTML = `
+    <div style="padding:14px 2px 4px">
+      <div style="font-weight:700;margin-bottom:6px">① 勾选要重新配音乐的成片（只配你挑的，默认一条不选）</div>
+      <div class="row" style="margin-bottom:8px">
+        <button class="btn sm" id="bgm-all">全选</button>
+        <button class="btn sm" id="bgm-none">清空</button>
+        <span class="hint">共 ${cfg.output_count || 0} 条成片，已选 ${pickedN} 条</span></div>
+      <div id="bgm-names" style="max-height:190px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px;padding:8px;display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:6px;font-size:12.5px">
+        ${Array.from({length: cfg.output_count || 0}, (_, i) => {
+          const n = String(i + 1).padStart(4, '0') + '.mp4';
+          return `<label><input type="checkbox" data-bgm-name="${n}" ${BGM.picked.has(n) ? 'checked' : ''}> ${n.replace('.mp4','')}</label>`;
+        }).join('') || '<span class="muted">还没有成片</span>'}
+      </div>
+
+      <div style="font-weight:700;margin:16px 0 6px">② 上传背景音乐（用你自己有授权的音乐）</div>
+      <div class="row"><input type="file" id="bgm-file" accept="audio/*" multiple>
+        <span class="hint">支持 mp3 / wav / m4a / aac，单个不超过 200 MB</span></div>
+      <div id="bgm-files" style="margin-top:8px;font-size:12.5px">${musicList || '<span class="muted">还没上传音乐</span>'}</div>
+
+      <div style="font-weight:700;margin:16px 0 6px">③ 怎么配</div>
+      <div class="row" style="gap:16px;flex-wrap:wrap;font-size:13px">
+        <label><input type="radio" name="bgm-mode" value="whole" ${BGM.mode === 'whole' ? 'checked' : ''}> 整段配一首</label>
+        <label><input type="radio" name="bgm-mode" value="by_segments" ${BGM.mode === 'by_segments' ? 'checked' : ''}> 按混剪段位自动配</label>
+        <label><input type="radio" name="bgm-mode" value="by_seconds" ${BGM.mode === 'by_seconds' ? 'checked' : ''}> 按秒数分段配</label>
+      </div>
+      <div id="bgm-mode-box" style="margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #e8eef6;border-radius:6px"></div>
+
+      <div style="font-weight:700;margin:16px 0 6px">④ 原声和音量</div>
+      <div class="row" style="gap:16px;flex-wrap:wrap;align-items:center;font-size:13px">
+        <label>原声：<select id="bgm-orig"><option value="lower">压低原声，留一点人声（推荐）</option>
+          <option value="keep">保留原声</option><option value="replace">完全换成音乐</option></select></label>
+        <label>音乐音量：<input type="range" id="bgm-vol" min="10" max="150" value="75"> <b id="bgm-vol-v">75%</b></label>
+        <label id="bgm-orig-vol-box">原声音量：<input type="range" id="bgm-ovol" min="0" max="80" value="25"> <b id="bgm-ovol-v">25%</b></label>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn primary big" id="bgm-start" ${pickedN ? '' : 'disabled'}>开始给选中的 ${pickedN} 条配乐</button>
+        <span class="hint">只会新存一份配乐版，不会覆盖原成片</span></div>
+      <div id="bgm-prog" style="margin-top:10px"></div>
+      <div id="bgm-err" style="margin-top:8px;color:#c0392b;font-size:13px"></div>
+
+      <div id="bgm-result" style="margin-top:16px">
+        <div style="font-weight:700;margin-bottom:6px">已配乐成片（${outputList.length} 条）</div>
+        ${outputList.length
+          ? `<div class="row" style="margin-bottom:8px"><a class="btn sm" href="${bgmUrl('/download')}">打包下载配乐成片</a></div>
+             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px">
+             ${outputList.map(n => `<div><video preload="none" controls playsinline style="width:100%;border-radius:6px" src="${bgmUrl('/output/' + encodeURIComponent(n))}"></video>
+               <div class="cap"><b>${esc(n.replace('_bgm.mp4',''))}</b> <a href="${bgmUrl('/output/' + encodeURIComponent(n) + '?dl=1')}">下载</a></div></div>`).join('')}
+             </div>`
+          : '<p class="hint">还没有配乐版成片</p>'}
+      </div>
+    </div>`;
+  renderBgmModeBox();
+  bindBgmEvents();
+  if (st.running) bgmPoll();
+}
+function renderBgmModeBox() {
+  const box = $('#bgm-mode-box'); if (!box) return;
+  const segs = (BGM.cfg && BGM.cfg.segments) || [];
+  if (BGM.mode === 'whole') {
+    box.innerHTML = `<div class="row" style="gap:14px;flex-wrap:wrap;align-items:center">
+      <label>背景音乐：<select id="bgm-one">${bgmMusicOptions('', '请先上传音乐')}</select></label>
+      <label>开头淡入 <input type="number" id="bgm-fi" min="0" max="10" step="0.5" value="0.5" style="width:64px"> 秒</label>
+      <label>结尾淡出 <input type="number" id="bgm-fo" min="0" max="10" step="0.5" value="1" style="width:64px"> 秒</label></div>`;
+  } else if (BGM.mode === 'by_seconds') {
+    box.innerHTML = `<div class="hint" style="margin-bottom:8px">给不同时间段配不同音乐；结束秒填大了会自动到片尾。</div>
+      <div id="bgm-rows">${BGM.rows.map((r, i) => `<div class="row" style="margin-bottom:6px;gap:6px">
+        <span>第 ${i + 1} 段</span><input type="number" min="0" step="0.5" style="width:86px" data-bg-s="${i}" value="${esc(r.start)}"> 秒 到
+        <input type="number" min="0" step="0.5" style="width:86px" data-bg-e="${i}" value="${esc(r.end)}"> 秒
+        <select data-bg-f="${i}">${bgmMusicOptions(r.file, '选音乐')}</select>
+        <button class="btn sm" data-bg-rm="${i}">删</button></div>`).join('')}</div>
+      <button class="btn sm" id="bgm-add-row">＋ 加一段</button>`;
+  } else {
+    box.innerHTML = `<div class="hint" style="margin-bottom:8px">系统按每条成片的拼接段位自动切分，你只要给每个段位选一首音乐（可不配）。</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px">
+      ${segs.map(s => `<label>${esc(s)} 段：<select data-bg-seg="${esc(s)}">${bgmMusicOptions(BGM.segMap[s] || '', '不配音乐')}</select></label>`).join('')}</div>`;
+  }
+}
+function bgmSyncRows() {
+  BGM.rows = BGM.rows.map((r, i) => {
+    const s = document.querySelector(`[data-bg-s="${i}"]`), e = document.querySelector(`[data-bg-e="${i}"]`), f = document.querySelector(`[data-bg-f="${i}"]`);
+    return { start: s ? s.value : r.start, end: e ? e.value : r.end, file: f ? f.value : r.file };
+  });
+}
+function bindBgmEvents() {
+  const $b = s => $('#' + s);
+  if ($b('bgm-all')) $b('bgm-all').onclick = () => {
+    document.querySelectorAll('[data-bgm-name]').forEach(el => { el.checked = true; BGM.picked.add(el.dataset.bgmName); });
+    renderBgmBody();
+  };
+  if ($b('bgm-none')) $b('bgm-none').onclick = () => { BGM.picked.clear(); renderBgmBody(); };
+  document.querySelectorAll('[data-bgm-name]').forEach(el => el.onchange = () => {
+    el.checked ? BGM.picked.add(el.dataset.bgmName) : BGM.picked.delete(el.dataset.bgmName);
+    const btn = $b('bgm-start');
+    if (btn) { btn.disabled = !BGM.picked.size; btn.textContent = `开始给选中的 ${BGM.picked.size} 条配乐`; }
+  });
+  document.querySelectorAll('[data-bgm-del]').forEach(el => el.onclick = async () => {
+    try { await post('/bgm/delete', { name: el.dataset.bgmDel }); BGM.cfg = await api(`/api/jobs/${JOB.id}/bgm/config`); renderBgmBody(); }
+    catch (e) { toast(e.message || '删除失败', true); }
+  });
+  if ($b('bgm-file')) $b('bgm-file').onchange = async () => {
+    const fs = Array.from($b('bgm-file').files || []); if (!fs.length) return;
+    for (const f of fs) {
+      try {
+        await new Promise((ok, no) => {
+          const x = new XMLHttpRequest(); x.open('POST', bgmUrl('/upload'));
+          x.setRequestHeader('X-Filename', encodeURIComponent(f.name));
+          x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch (_) {} x.status < 300 ? ok() : no(new Error(r.error || '上传失败')); };
+          x.onerror = () => no(new Error('电脑上的工具没连上'));
+          x.send(f);
+        });
+      } catch (e) { toast(f.name + '：' + e.message, true); }
+    }
+    BGM.cfg = await api(`/api/jobs/${JOB.id}/bgm/config`);
+    renderBgmBody();
+  };
+  document.querySelectorAll('input[name="bgm-mode"]').forEach(el => el.onchange = () => {
+    bgmSyncRows(); BGM.mode = el.value; renderBgmModeBox();
+  });
+  if ($b('bgm-add-row')) $b('bgm-add-row').onclick = () => { bgmSyncRows(); BGM.rows.push({ start: '', end: '', file: '' }); renderBgmModeBox(); bindBgmModeEvents(); };
+  document.querySelectorAll('[data-bg-rm]').forEach(el => el.onclick = () => { bgmSyncRows(); BGM.rows.splice(+el.dataset.bgRm, 1); renderBgmModeBox(); bindBgmModeEvents(); });
+  document.querySelectorAll('[data-bg-seg]').forEach(el => el.onchange = () => { BGM.segMap[el.dataset.bgSeg] = el.value; });
+  if ($b('bgm-orig')) $b('bgm-orig').onchange = () => {
+    $b('bgm-orig-vol-box').style.display = $b('bgm-orig').value === 'lower' ? '' : 'none';
+  };
+  if ($b('bgm-vol')) $b('bgm-vol').oninput = () => { $b('bgm-vol-v').textContent = $b('bgm-vol').value + '%'; };
+  if ($b('bgm-ovol')) $b('bgm-ovol').oninput = () => { $b('bgm-ovol-v').textContent = $b('bgm-ovol').value + '%'; };
+  if ($b('bgm-start')) $b('bgm-start').onclick = bgmStart;
+  bindBgmModeEvents();
+}
+function bindBgmModeEvents() {
+  document.querySelectorAll('[data-bg-s],[data-bg-e],[data-bg-f]').forEach(el => el.onchange = bgmSyncRows);
+}
+async function bgmStart() {
+  const err = $('#bgm-err'); if (err) err.textContent = '';
+  try {
+    const body = {
+      names: Array.from(BGM.picked), mode: BGM.mode,
+      orig_mode: ($('#bgm-orig') || {}).value || 'lower',
+      bgm_volume: (+($('#bgm-vol') || {}).value || 75) / 100,
+      orig_volume: (+($('#bgm-ovol') || {}).value || 25) / 100,
+      tracks: [], seg_tracks: Object.assign({}, BGM.segMap)
+    };
+    if (BGM.mode === 'whole') {
+      const f = ($('#bgm-one') || {}).value || '';
+      if (!f) throw new Error('请先上传并选一首音乐');
+      body.tracks = [{ file: f }];
+      body.fade_in = +($('#bgm-fi') || {}).value || 0;
+      body.fade_out = +($('#bgm-fo') || {}).value || 0;
+    } else if (BGM.mode === 'by_seconds') {
+      bgmSyncRows();
+      body.tracks = BGM.rows.map(r => ({ file: r.file, start: +r.start, end: +r.end })).filter(r => r.file);
+      if (!body.tracks.length) throw new Error('请至少配一个时间段并选音乐');
+    } else {
+      if (!Object.values(body.seg_tracks).some(Boolean)) throw new Error('请至少给一个段位选音乐');
+    }
+    await post('/bgm/start', body);
+    bgmPoll();
+  } catch (e) { if (err) err.textContent = e.message || '开始配乐失败'; }
+}
+function bgmPoll() {
+  bgmStopPoll();
+  const prog = $('#bgm-prog');
+  const tick = async () => {
+    try {
+      const st = await api(`/api/jobs/${JOB.id}/bgm/status`);
+      if (prog) prog.innerHTML = `<div class="progress ${st.total ? '' : 'ind'}"><i style="width:${st.total ? Math.round(100 * st.done / st.total) : 35}%"></i></div>
+        <b>${st.running ? '正在配乐…' : '配乐完成'}</b>${st.total ? ` · ${st.done}/${st.total}` : ''}`;
+      const err = $('#bgm-err'); if (err) err.textContent = st.error || '';
+      if (!st.running) {
+        bgmStopPoll();
+        BGM.cfg = await api(`/api/jobs/${JOB.id}/bgm/config`);
+        renderBgmBody();
+      }
+    } catch (e) { bgmStopPoll(); }
+  };
+  tick();
+  BGM.timer = setInterval(tick, 2000);
 }
 
 /* ───────── 事件绑定 ───────── */
@@ -1857,6 +2090,7 @@ function bind() {
     await post(`/api/jobs/${j.id}/reuse`);
     await loadJob(j.id); render(); toast('已回到混剪页，片段直接复用，没有重新切割');
   });
+  on('#step-bgm', () => { if (bgmSetOpen) bgmSetOpen(true, true); });
   const sh = $('#sample-hint');
   if (sh) {
     const box = $('#sample'), sel = $('#target');
