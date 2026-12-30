@@ -90,6 +90,11 @@ h3{font-size:14px;margin:0 0 4px;font-weight:600}
 .notice.bad{background:var(--bad-bg);border-color:#fecdca;color:#7a271a}
 .notice.ok{background:var(--ok-bg);border-color:#abefc6;color:#054f31}
 .notice.info{background:var(--brand-bg);border-color:#b2ccff;color:#1a3a7a}
+/* 第 6 步「更换背景音乐」：明显的主推进入口，不是藏在角落的次要按钮 */
+.step6-cta{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  border:2px solid var(--brand);box-shadow:0 3px 12px rgba(31,111,235,.12);font-size:14px}
+.step6-card{border:2px solid var(--brand)}
+.steps li#step-bgm:hover{color:var(--brand)}
 .notice ul{margin:6px 0 0;padding-left:18px}
 .notice b{font-weight:600}
 /* 所有需要客户亲自操作的提示统一红字加粗，一眼能看到 */
